@@ -9,6 +9,7 @@ import (
 
 	"github.com/ethpandaops/eth2-val-tools/internal/pq"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/erc8517"
+	"github.com/ethpandaops/eth2-val-tools/internal/pq/erc8519"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/xmss"
 )
 
@@ -108,6 +109,40 @@ func (s *Stored) VRFRoot(account uint64) ([rootSize]byte, error) {
 	}
 
 	return root, nil
+}
+
+// RegistrationBinding reads the registration fields once. Full-range accounts
+// require the matching password-verified keystore before opening a signing cache.
+func (s *Stored) RegistrationBinding(account uint64, seed [32]byte, chainID uint64, role erc8517.Role) (erc8519.Binding, error) {
+	pubkey, err := s.PublicKey(account)
+	if err != nil {
+		return erc8519.Binding{}, err
+	}
+	binding := erc8519.Binding{Pubkey: pubkey, ChainID: chainID, Role: role}
+	if role == erc8517.RoleValidator {
+		root, err := s.VRFRoot(account)
+		if err != nil {
+			return erc8519.Binding{}, err
+		}
+		binding.VRFRoot = &root
+	}
+	if !s.leaves.Full() {
+		return binding, nil
+	}
+	file, password := keystorePaths(filepath.Dir(s.base), pubkey)
+	if role == erc8517.RoleValidator && !s.slots.Full() {
+		// A mixed-range devnet may have native records only. If a keystore
+		// accompanies the XMSS key, its authenticated VRF root still applies.
+		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
+			return binding, nil
+		} else if err != nil {
+			return erc8519.Binding{}, err
+		}
+	}
+	if err := verifyKeystore(file, password, seed, binding); err != nil {
+		return erc8519.Binding{}, err
+	}
+	return binding, nil
 }
 
 // TreeCache returns the tree cache of the leanXMSS key of an account, from which the key

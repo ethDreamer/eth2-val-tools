@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/ethpandaops/eth2-val-tools/internal/blskey"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/erc8517"
+	"github.com/ethpandaops/eth2-val-tools/internal/pq/erc8519"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/keygen"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/registration"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/vrf"
@@ -158,6 +160,11 @@ func (o *pqRegistrationOptions) ranges(
 			keysLocFlag)
 	}
 
+	// Full-range XMSS keys normally require a verified validator keystore. Only
+	// independent configuration may select a pruned VRF for a mixed-range devnet.
+	if leaves.Full() && !slots.Full() && !flags.Changed(vrfSlotsFlag) {
+		return leaves, slots, fmt.Errorf("specify --%s explicitly for full XMSS keys with pruned VRF slots", vrfSlotsFlag)
+	}
 	if flags.Changed(vrfSlotsFlag) {
 		given, err := parseRangeFlag(flags, vrfSlotsFlag, o.vrfSlots)
 		if err != nil {
@@ -278,20 +285,26 @@ func (o *pqRegistrationOptions) request(
 		return nil, err
 	}
 
-	key, err := keys.secretKey(seeds.XMSS, account)
+	var binding erc8519.Binding
+	if keys.stored != nil {
+		binding, err = keys.stored.RegistrationBinding(account, seeds.Account, o.chainID, role)
+		if err != nil {
+			return nil, fmt.Errorf("registration keys of account %d: %w", account, err)
+		}
+	}
+	key, err := keys.secretKey(seeds.XMSS, account, binding.Pubkey)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get the leanXMSS key of account %d: %w", account, err)
 	}
 	defer key.Close()
-
 	var vrfData []byte
-
-	if seeds.VRF != nil {
-		if vrfData, err = keys.vrfData(ctx, *seeds.VRF, account); err != nil {
+	if binding.VRFRoot != nil {
+		vrfData = binding.VRFRoot[:]
+	} else if seeds.VRF != nil {
+		if vrfData, err = keys.vrfData(ctx, *seeds.VRF); err != nil {
 			return nil, fmt.Errorf("failed to get the VRF key of account %d: %w", account, err)
 		}
 	}
-
 	request, err := registration.New(o.chainID, blsKey.Pubkey, key, vrfData, o.sweepThreshold)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build the registration of account %d: %w", account, err)
@@ -320,14 +333,11 @@ func (o *pqRegistrationOptions) request(
 // secretKey returns the leanXMSS key of an account that signs its proof of possession:
 // loaded from its tree cache, which leanVM checks against the seed and the public key,
 // or built from the seed.
-func (k *registrationKeys) secretKey(xmssSeed [32]byte, account uint64) (*xmss.SecretKey, error) {
+func (k *registrationKeys) secretKey(
+	xmssSeed [32]byte, account uint64, pubkey [xmss.PublicKeySize]byte,
+) (*xmss.SecretKey, error) {
 	if k.stored == nil {
 		return xmss.NewSecretKey(xmssSeed, k.leaves)
-	}
-
-	pubkey, err := k.stored.PublicKey(account)
-	if err != nil {
-		return nil, err
 	}
 
 	cache, err := k.stored.TreeCache(account)
@@ -335,21 +345,15 @@ func (k *registrationKeys) secretKey(xmssSeed [32]byte, account uint64) (*xmss.S
 		return nil, err
 	}
 
+	if len(cache) < 8 || binary.LittleEndian.Uint32(cache[:4]) != k.leaves.First ||
+		binary.LittleEndian.Uint32(cache[4:8]) != k.leaves.Last {
+		return nil, errors.New("leanXMSS cache range does not match the key parameters")
+	}
 	return xmss.LoadSecretKey(xmssSeed, pubkey, cache)
 }
 
-// vrfData returns the VRF data of a validator: the root of its VRF key, read from the
-// files or hashed on the CPU.
-func (k *registrationKeys) vrfData(ctx context.Context, vrfSeed [32]byte, account uint64) ([]byte, error) {
-	if k.stored != nil {
-		root, err := k.stored.VRFRoot(account)
-		if err != nil {
-			return nil, err
-		}
-
-		return root[:], nil
-	}
-
+// vrfData computes the registration root when generating a validator key from its seed.
+func (k *registrationKeys) vrfData(ctx context.Context, vrfSeed [32]byte) ([]byte, error) {
 	key, err := vrf.ComputeKey(ctx, vrfSeed, k.slots)
 	if err != nil {
 		return nil, err

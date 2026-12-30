@@ -193,6 +193,9 @@ func (c Config) validate() error {
 		}
 	}
 
+	if c.Keystores && !c.CanWriteKeystores() {
+		return errors.New("ERC-8519 keystores require --xmss-leaves full and, for validators, --vrf and --vrf-slots full; use --keystores=false for other ranges")
+	}
 	if c.OutDir == "" {
 		return errors.New("no output directory")
 	}
@@ -209,6 +212,11 @@ func (c Config) params() Params {
 	}
 
 	return p
+}
+
+// CanWriteKeystores reports whether these ranges produce the keys of ERC-8519.
+func (c Config) CanWriteKeystores() bool {
+	return c.Leaves.Full() && (c.Role == erc8517.RoleBuilder || (c.withVRF() && c.VRFSlots.Full()))
 }
 
 // withVRF reports whether the accounts of the config get a VRF key.
@@ -287,6 +295,20 @@ func (g *generator) Run(ctx context.Context) (res *Result, err error) {
 		return nil, fmt.Errorf("failed to grow the key file: %w", err)
 	}
 
+	if cfg.Keystores {
+		var states *recordFile
+		if treeStage != nil {
+			states = treeStage.states
+		}
+		for account := cfg.AccountMin; account < cfg.AccountMax; account++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err := cfg.exportKeystore(account, keys, keyStage.caches, states); err != nil {
+				return nil, fmt.Errorf("export keystore of account %d: %w", account, err)
+			}
+		}
+	}
 	return &Result{KeyFile: base + keyFileExt}, nil
 }
 

@@ -367,3 +367,27 @@ func (t *tree) key(layer []Value) Key {
 
 	return Key{Root: level[0], Cache: cache}
 }
+
+// KeystoreCache converts the full leanVM cache to ERC-8519 level 16. Check the
+// cached nodes against the root before exporting them, using cache as scratch.
+func KeystoreCache(cache []byte, root Value) ([]byte, error) {
+	if len(cache) != CacheSize(pq.FullRange) || binary.LittleEndian.Uint32(cache[:4]) != 0 ||
+		binary.LittleEndian.Uint32(cache[4:8]) != pq.FullRange.Last {
+		return nil, fmt.Errorf("expected a full-range VRF cache")
+	}
+	nodes := cache[cacheHeaderSize:]
+	out := append([]byte{1, byte(LayerHeight(pq.FullRange))}, nodes...)
+	for len(nodes) > ValueSize {
+		count := len(nodes) / (2 * ValueSize)
+		for i := range count {
+			pair := nodes[2*i*ValueSize:]
+			v := HashPair(Value(pair[:ValueSize]), Value(pair[ValueSize:2*ValueSize]))
+			copy(nodes[i*ValueSize:], v[:])
+		}
+		nodes = nodes[:count*ValueSize]
+	}
+	if Value(nodes) != root {
+		return nil, fmt.Errorf("VRF cache root does not match the keystore")
+	}
+	return out, nil
+}

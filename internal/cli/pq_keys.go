@@ -102,10 +102,10 @@ func newPQKeysCmd(log logrus.FieldLogger, registry func() gpu.Registry) *cobra.C
 	flags.StringVar(&opts.xmssLeaves, xmssLeavesFlag, "", xmssLeavesUsage)
 	flags.BoolVar(&opts.vrf, "vrf", true,
 		"Hash the VRF key of every validator, for its VRF root and its VRF cache. "+
-			"Disable to only get public keys and keystores.")
+			"Disable to generate validator public keys without keystores.")
 	flags.StringVar(&opts.vrfSlots, vrfSlotsFlag, "", vrfSlotsUsage)
 	flags.BoolVar(&opts.keystores, "keystores", true,
-		"Write an ERC-8519 keystore and its password for every account.")
+		"Write ERC-8519 keystores and passwords. Defaults to enabled for full-range keys only.")
 	flags.BoolVar(&opts.xmssCache, "xmss-cache", true,
 		"Write the leanXMSS tree cache of every account, which a validator client loads "+
 			"instead of building the key.")
@@ -206,6 +206,10 @@ func runPQKeys(
 		MaxParallel: opts.maxParallel,
 	}
 
+	if !cmd.Flags().Changed("keystores") && !cfg.CanWriteKeystores() {
+		cfg.Keystores = false
+	}
+
 	// New does nothing but validate: this reports a flag the generator rejects, or a
 	// build that cannot derive leanXMSS keys, before the banner is printed and a GPU
 	// is opened.
@@ -291,6 +295,9 @@ func runPQKeys(
 		return fmt.Errorf("failed to generate post-quantum keys: %w", err)
 	}
 
+	if !cmd.Flags().Changed("keystores") && !cfg.Keystores {
+		log.Info("Skipping ERC-8519 keystores for keys without full trees")
+	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), result.KeyFile); err != nil {
 		return fmt.Errorf("failed to write output: %w", err)
 	}

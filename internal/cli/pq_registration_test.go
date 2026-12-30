@@ -272,7 +272,7 @@ func TestPQRegistrationCommandKeysLoc(t *testing.T) {
 		{
 			name: "an account that has no key",
 			args: []string{"--source-min", "3", "--source-max", "4", "--keys-loc", out},
-			stderr: "failed to get the leanXMSS key of account 3: " + base +
+			stderr: "registration keys of account 3: " + base +
 				".bin has no leanXMSS key of account 3",
 		},
 		{

@@ -446,7 +446,7 @@ func TestPQKeysCommandXMSSOnGPU(t *testing.T) {
 
 	keystores, err := filepath.Glob(filepath.Join(gpuOut, "keys", "*", "voting-keystore.json"))
 	require.NoError(t, err)
-	assert.Len(t, keystores, 3)
+	assert.Empty(t, keystores)
 
 	t.Run("the files of leanVM", func(t *testing.T) {
 		out := filepath.Join(t.TempDir(), "out")
@@ -507,7 +507,7 @@ func TestPQKeysCommandWithoutVRF(t *testing.T) {
 	}{
 		{
 			name: "builder", role: erc8517.RoleBuilder,
-			args: []string{"--role", "builder"}, keystores: 1, caches: 1,
+			args: []string{"--role", "builder"}, keystores: 0, caches: 1,
 		},
 		{
 			name: "validator without vrf", role: erc8517.RoleValidator,
@@ -1134,7 +1134,7 @@ func TestPQKeysFlags(t *testing.T) {
 		"vrf": {
 			"true",
 			"Hash the VRF key of every validator, for its VRF root and its VRF cache. " +
-				"Disable to only get public keys and keystores.",
+				"Disable to generate validator public keys without keystores.",
 		},
 		"xmss-leaves": {
 			"",
@@ -1150,7 +1150,7 @@ func TestPQKeysFlags(t *testing.T) {
 				"the network. full is the key of the specification and hashes 2^32 slots " +
 				"per account.",
 		},
-		"keystores": {"true", "Write an ERC-8519 keystore and its password for every account."},
+		"keystores": {"true", "Write ERC-8519 keystores and passwords. Defaults to enabled for full-range keys only."},
 		"xmss-cache": {
 			"true",
 			"Write the leanXMSS tree cache of every account, which a validator client loads " +

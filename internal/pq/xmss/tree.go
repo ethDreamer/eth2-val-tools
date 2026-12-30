@@ -138,6 +138,9 @@ func NewTree(seed [32]byte, leaves pq.Range) (*Tree, error) {
 	return t, nil
 }
 
+// PublicParameter returns the public parameter derived by NewTree without hashing any leaves.
+func (t *Tree) PublicParameter() Node { return t.param }
+
 // Leaves is the range of leaves of the key.
 func (t *Tree) Leaves() pq.Range {
 	return t.leaves
@@ -386,4 +389,35 @@ func hashNodes(ctx context.Context, t *Tree, first uint32, nodes []Node) error {
 	}
 
 	return g.Wait()
+}
+
+// KeystoreCache converts a full leanVM cache to ERC-8519 level 13 and checks its
+// root. It uses the native cache buffer as scratch space.
+func (t *Tree) KeystoreCache(cache []byte, pubkey [PublicKeySize]byte) ([]byte, error) {
+	const exportLevel = 13
+	if !t.leaves.Full() || len(cache) != CacheSize(pq.FullRange) ||
+		binary.LittleEndian.Uint32(cache[:4]) != 0 || binary.LittleEndian.Uint32(cache[4:8]) != pq.FullRange.Last {
+		return nil, fmt.Errorf("expected a full-range leanXMSS cache")
+	}
+	if t.param != (Node)(pubkey[:NodeSize]) {
+		return nil, fmt.Errorf("leanXMSS public parameter does not match the seed")
+	}
+	nodes := cache[cacheHeaderSize:]
+	var out []byte
+	for level := CacheLevel + 1; level <= TreeHeight; level++ {
+		count := len(nodes) / (2 * NodeSize)
+		for i := range count {
+			pair := nodes[2*i*NodeSize:]
+			parent := t.parent(level, uint32(i), Node(pair[:NodeSize]), Node(pair[NodeSize:2*NodeSize]))
+			copy(nodes[i*NodeSize:], parent[:])
+		}
+		nodes = nodes[:count*NodeSize]
+		if level == exportLevel {
+			out = append([]byte{1, exportLevel}, nodes...)
+		}
+	}
+	if Node(nodes) != Node(pubkey[NodeSize:]) {
+		return nil, fmt.Errorf("leanXMSS cache root does not match the public key")
+	}
+	return out, nil
 }

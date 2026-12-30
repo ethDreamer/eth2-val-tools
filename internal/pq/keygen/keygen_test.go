@@ -3,7 +3,6 @@ package keygen
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/ethpandaops/eth2-val-tools/internal/pq"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/erc8517"
-	"github.com/ethpandaops/eth2-val-tools/internal/pq/erc8519"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/vrf"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/xmss"
 )
@@ -207,7 +205,7 @@ func TestFileBase(t *testing.T) {
 func validConfig(outDir string) Config {
 	return Config{
 		Seed: testSeed(), ChainID: 1, Role: erc8517.RoleValidator, AccountMin: 0, AccountMax: 2,
-		OutDir: outDir, Leaves: testLeaves, VRF: true, VRFSlots: testSlots, Keystores: true,
+		OutDir: outDir, Leaves: testLeaves, VRF: true, VRFSlots: testSlots, Keystores: false,
 		XMSSCache: true, MaxParallel: 2,
 	}
 }
@@ -457,11 +455,6 @@ func TestGenerateKeys(t *testing.T) {
 	keys := readFile(t, base+".bin")
 	states := readFile(t, base+".vrf")
 	caches := readFile(t, base+".xmss")
-	pubHex := "0x" + testPubkey
-	keystorePath := filepath.Join(out, "keys", pubHex, "voting-keystore.json")
-	secretPath := filepath.Join(out, "secrets", pubHex)
-	keystoreJSON := readFile(t, keystorePath)
-	password := readFile(t, secretPath)
 
 	t.Run("parameters", func(t *testing.T) {
 		assert.Equal(t, testParams, string(readFile(t, base+".json")))
@@ -495,34 +488,14 @@ func TestGenerateKeys(t *testing.T) {
 			mustHex32(t, testXMSSSeed), [40]byte(keys[:40]), caches[:testCacheSize]))
 	})
 
-	t.Run("keystore", func(t *testing.T) {
-		accountSeed, err := erc8519.Decrypt(keystoreJSON, password, testLeaves)
-		require.NoError(t, err)
-		assert.Equal(t, testAccountSeed, hex.EncodeToString(accountSeed[:]))
-
-		var parsed erc8519.Keystore
-
-		require.NoError(t, json.Unmarshal(keystoreJSON, &parsed))
-		assert.Equal(t, testPath, parsed.Path)
-		assert.Equal(t, testPubkey, parsed.Pubkey)
-
-		// One keystore and one password per account.
-		for _, dir := range []string{"keys", "secrets"} {
-			entries, err := os.ReadDir(filepath.Join(out, dir))
-			require.NoError(t, err)
-			assert.Len(t, entries, 2, dir)
-		}
-
-		assert.FileExists(t, filepath.Join(out, "keys", "0x"+hex.EncodeToString(keys[80:120]),
-			"voting-keystore.json"))
-	})
+	assert.NoDirExists(t, filepath.Join(out, "keys"))
 
 	t.Run("log", func(t *testing.T) {
 		entries := hook.AllEntries()
 		require.NotEmpty(t, entries)
 
 		secrets := []string{
-			hex.EncodeToString(seed), testAccountSeed, testXMSSSeed, testVRFSeed, string(password),
+			hex.EncodeToString(seed), testAccountSeed, testXMSSSeed, testVRFSeed,
 			testMnemonic,
 		}
 
@@ -583,12 +556,6 @@ func TestGenerateKeys(t *testing.T) {
 		assert.Equal(t, marked, statesAfter[:2*testStateSize])
 		assert.Equal(t, keysAfter[200:240], statesAfter[2*testStateSize:2*testStateSize+40])
 		assert.NotEqual(t, make([]byte, 80), keysAfter[160:240])
-
-		// The keystores and the passwords of the first run are kept.
-		assert.Equal(t, keystoreJSON, readFile(t, keystorePath))
-		assert.Equal(t, password, readFile(t, secretPath))
-		assert.FileExists(t, filepath.Join(out, "keys", "0x"+hex.EncodeToString(keysAfter[160:200]),
-			"voting-keystore.json"))
 
 		cachesAfter := readFile(t, base+".xmss")
 		require.Len(t, cachesAfter, 3*testCacheSize)
@@ -876,4 +843,17 @@ func TestGenerateKeysWithGPU(t *testing.T) {
 		_, states := files(t, out)
 		assert.Empty(t, states)
 	})
+}
+
+func TestKeystoreRanges(t *testing.T) {
+	cfg := validConfig(t.TempDir())
+	cfg.Keystores = true
+	cfg.VRFSlots = pq.FullRange
+	require.ErrorContains(t, cfg.validate(), "ERC-8519 keystores require")
+	cfg.Leaves, cfg.VRFSlots = pq.FullRange, testSlots
+	require.ErrorContains(t, cfg.validate(), "ERC-8519 keystores require")
+	cfg.VRFSlots, cfg.VRF = pq.FullRange, false
+	require.ErrorContains(t, cfg.validate(), "ERC-8519 keystores require")
+	cfg.Role = erc8517.RoleBuilder
+	require.NoError(t, cfg.validate())
 }
