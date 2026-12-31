@@ -103,7 +103,8 @@ type Config struct {
 	Keystores bool
 	// XMSSCache asks for the file of leanXMSS tree caches.
 	XMSSCache bool
-	// MaxParallel is the number of leanXMSS keys built at the same time.
+	// MaxParallel is the number of leanXMSS keys built, and of keystores written, at the
+	// same time.
 	MaxParallel int
 }
 
@@ -318,13 +319,8 @@ func (g *generator) Run(ctx context.Context) (res *Result, err error) {
 		if treeStage != nil {
 			states = treeStage.states
 		}
-		for account := cfg.AccountMin; account < cfg.AccountMax; account++ {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			if err := cfg.exportKeystore(account, keys, keyStage.caches, states); err != nil {
-				return nil, fmt.Errorf("export keystore of account %d: %w", account, err)
-			}
+		if err := cfg.exportKeystores(ctx, keys, keyStage.caches, states); err != nil {
+			return nil, err
 		}
 	}
 	return &Result{KeyFile: base + keyFileExt}, nil

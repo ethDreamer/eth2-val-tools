@@ -1,6 +1,7 @@
 package keygen
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -15,7 +16,33 @@ import (
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/erc8519"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/vrf"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq/xmss"
+	"golang.org/x/sync/errgroup"
 )
+
+// exportKeystores writes the keystore of every account, MaxParallel at a time: the key
+// derivation of a keystore's password takes tens of milliseconds of one core. It stops at
+// the first error or when ctx is done.
+func (cfg Config) exportKeystores(ctx context.Context, keys, caches, states *recordFile) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(cfg.MaxParallel)
+
+	for account := cfg.AccountMin; account < cfg.AccountMax && gctx.Err() == nil; account++ {
+		g.Go(func() error {
+			if err := gctx.Err(); err != nil {
+				return err
+			}
+			if err := cfg.exportKeystore(account, keys, caches, states); err != nil {
+				return fmt.Errorf("export keystore of account %d: %w", account, err)
+			}
+			return nil
+		})
+	}
+
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
 
 func (cfg Config) exportKeystore(account uint64, keys, caches, states *recordFile) error {
 	record, err := keys.Read(account)
