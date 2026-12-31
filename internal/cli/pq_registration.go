@@ -111,14 +111,15 @@ func newPQRegistrationCmd(log logrus.FieldLogger) *cobra.Command {
 // registrationKeys is where the keys of the requests come from: the files of pq-keys,
 // or, without them, the seeds, from which they are built over the ranges.
 type registrationKeys struct {
-	stored *keygen.Stored // nil: the keys are built
-	leaves pq.Range
-	slots  pq.Range
+	stored             *keygen.Stored // nil: the keys are built
+	leaves             pq.Range
+	slots              pq.Range
+	allowDevnetPruning bool
 }
 
-// ranges takes the ranges of the keys from the flags, and with --keys-loc from the
+// registrationRanges takes the ranges of the keys from the flags, and with --keys-loc from the
 // files, which a flag must not contradict.
-func (o *pqRegistrationOptions) ranges(
+func registrationRanges(
 	cmd *cobra.Command, role erc8517.Role, stored *keygen.Stored,
 ) (leaves, slots pq.Range, err error) {
 	flags := cmd.Flags()
@@ -139,11 +140,6 @@ func (o *pqRegistrationOptions) ranges(
 		if !hasVRF {
 			return leaves, slots, fmt.Errorf("the keys of --%s have no VRF keys: pq-keys ran with --vrf=false",
 				keysLocFlag)
-		}
-		// Only independent configuration may select a pruned VRF alongside full XMSS.
-		if !o.devnetPruning && leaves.Full() && !slots.Full() && !vrfRange.specified(flags) {
-			return leaves, slots, fmt.Errorf("specify --%s or --%s explicitly for full XMSS keys with pruned VRF slots",
-				vrfRange.interval, vrfRange.lifetime)
 		}
 		savedSlots = &slots
 	}
@@ -210,17 +206,23 @@ func runPQRegistration(
 		}()
 	}
 
-	if keys.leaves, keys.slots, err = opts.ranges(cmd, role, keys.stored); err != nil {
+	if keys.leaves, keys.slots, err = registrationRanges(cmd, role, keys.stored); err != nil {
 		return err
 	}
 
-	if opts.devnetPruning {
+	withVRF := role == erc8517.RoleValidator
+	keys.allowDevnetPruning = devnetPruningEnabled(cmd.Flags(), opts.devnetPruning, keys.leaves, keys.slots, withVRF)
+	if keys.allowDevnetPruning {
 		if _, ok := keys.leaves.LogLifetime(); !ok {
-			return fmt.Errorf("--%s must cover 0 through 2^b-1 with --devnet-pruning", xmssLeavesFlag)
+			return fmt.Errorf("--%s must cover 0 through 2^b-1 when devnet pruning is enabled", xmssLeavesFlag)
 		}
-		if _, ok := keys.slots.LogLifetime(); role == erc8517.RoleValidator && !ok {
-			return fmt.Errorf("--%s must cover 0 through 2^b-1 with --devnet-pruning", vrfSlotsFlag)
+		if _, ok := keys.slots.LogLifetime(); withVRF && !ok {
+			return fmt.Errorf("--%s must cover 0 through 2^b-1 when devnet pruning is enabled", vrfSlotsFlag)
 		}
+	} else if keys.stored != nil && withVRF && keys.leaves.Full() && !keys.slots.Full() && !vrfRange.specified(cmd.Flags()) {
+		// Only independent configuration may select a pruned VRF alongside full XMSS.
+		return fmt.Errorf("specify --%s or --%s explicitly for full XMSS keys with pruned VRF slots",
+			vrfRange.interval, vrfRange.lifetime)
 	}
 	if keys.stored == nil && keys.leaves.Full() {
 		return fmt.Errorf("a key over all leaves takes more than a day to build: build the keys "+
@@ -269,7 +271,7 @@ func (o *pqRegistrationOptions) request(
 
 	var binding erc8519.Binding
 	if keys.stored != nil {
-		binding, err = keys.stored.RegistrationBinding(account, seeds.Account, o.chainID, role, o.devnetPruning)
+		binding, err = keys.stored.RegistrationBinding(account, seeds.Account, o.chainID, role, keys.allowDevnetPruning)
 		if err != nil {
 			return nil, fmt.Errorf("registration keys of account %d: %w", account, err)
 		}

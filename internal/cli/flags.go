@@ -27,7 +27,8 @@ const (
 		"with commas, like a json list."
 )
 
-const devnetPruningUsage = "Enable ERC-8519 pruned keystores on a development network. Each tree must cover 0 through 2^b-1."
+const devnetPruningUsage = "Enable ERC-8519 pruned keystores on a development network. Each tree must cover 0 through 2^b-1. " +
+	"An explicit log lifetime below 32 enables pruning unless --devnet-pruning=false."
 
 const generationUsage = "ERC-8517 key generation (0 through 2147483647). Use the original generation to restore keys."
 

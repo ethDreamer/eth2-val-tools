@@ -31,6 +31,16 @@ func (f treeRangeFlags) specified(flags *pflag.FlagSet) bool {
 	return flags.Changed(f.interval) || flags.Changed(f.lifetime)
 }
 
+// An explicitly shorter lifetime selects development-network pruning. Ranges
+// read from disk or supplied as explicit intervals never select it on their own.
+func devnetPruningEnabled(flags *pflag.FlagSet, configured bool, leaves, slots pq.Range, withVRF bool) bool {
+	if flags.Changed("devnet-pruning") {
+		return configured
+	}
+	return (flags.Changed(xmssRange.lifetime) && !leaves.Full()) ||
+		(withVRF && flags.Changed(vrfRange.lifetime) && !slots.Full())
+}
+
 // resolve returns the explicitly requested range, or the saved range when neither
 // flag is set. An explicit range must agree with a saved one.
 func (f treeRangeFlags) resolve(flags *pflag.FlagSet, stored *pq.Range) (pq.Range, error) {

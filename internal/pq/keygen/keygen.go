@@ -202,7 +202,8 @@ func (c Config) validate() error {
 	}
 
 	if c.Keystores && !c.CanWriteKeystores() {
-		return errors.New("ERC-8519 keystores require full trees or --devnet-pruning with zero-based power-of-two ranges; validators also require --vrf")
+		return errors.New("ERC-8519 keystores require full trees or zero-based power-of-two ranges with devnet pruning enabled " +
+			"(--devnet-pruning or an explicit log lifetime below 32). Validator keystores also require --vrf")
 	}
 	if c.OutDir == "" {
 		return errors.New("no output directory")

@@ -552,7 +552,7 @@ func Open(data, password []byte, chainID uint64, role erc8517.Role, allowDevnetP
 		return Opened{}, err
 	}
 	if !allowDevnetPruning && (binding.XMSSLogLifetime != 32 || (role == erc8517.RoleValidator && binding.VRFLogLifetime != 32)) {
-		return Opened{}, errors.New("pruned ERC-8519 keys require --devnet-pruning")
+		return Opened{}, errors.New("devnet pruning is disabled for this pruned ERC-8519 key (enable --devnet-pruning or supply a matching log lifetime below 32)")
 	}
 	secret, err := aes256CTR(dk[:cipherKeyBytes], iv, cipherMessage)
 	if err != nil {

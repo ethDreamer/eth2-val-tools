@@ -106,7 +106,7 @@ func newPQKeysCmd(log logrus.FieldLogger, registry func() gpu.Registry) *cobra.C
 			"Disable to generate validator public keys without keystores.")
 	vrfRange.register(cmd, vrfSlotsUsage)
 	flags.BoolVar(&opts.keystores, "keystores", true,
-		"Write ERC-8519 keystores and passwords. Enabled for full trees and for supported development ranges with --devnet-pruning.")
+		"Write ERC-8519 keystores and passwords. Enabled for full trees and supported development ranges when pruning is enabled.")
 	flags.BoolVar(&opts.xmssCache, "xmss-cache", true,
 		"Write the leanXMSS tree cache of every account, which a validator client loads "+
 			"instead of building the key.")
@@ -181,7 +181,7 @@ func runPQKeys(
 		Seed:               seed,
 		ChainID:            opts.chainID,
 		Generation:         opts.generation,
-		AllowDevnetPruning: opts.devnetPruning,
+		AllowDevnetPruning: devnetPruningEnabled(cmd.Flags(), opts.devnetPruning, leaves, slots, withVRF),
 		Role:               role,
 		AccountMin:         opts.accounts.min,
 		AccountMax:         opts.accounts.max,
@@ -194,7 +194,7 @@ func runPQKeys(
 		MaxParallel:        opts.maxParallel,
 	}
 
-	if !opts.devnetPruning && !cmd.Flags().Changed("keystores") && !cfg.CanWriteKeystores() {
+	if !cfg.AllowDevnetPruning && !cmd.Flags().Changed("keystores") && !cfg.CanWriteKeystores() {
 		cfg.Keystores = false
 	}
 

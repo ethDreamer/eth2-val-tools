@@ -77,7 +77,7 @@ func TestKeystoreVectors(t *testing.T) {
 			password := []byte("𝔱𝔢𝔰𝔱𝔭𝔞𝔰𝔰𝔴𝔬𝔯𝔡🔑")
 			if tc.pruned {
 				_, err := Open(data, password, tc.chain, tc.role, false)
-				require.ErrorContains(t, err, "--devnet-pruning")
+				require.ErrorContains(t, err, "devnet pruning is disabled for this pruned ERC-8519 key")
 			}
 			got, err := Open(data, password, tc.chain, tc.role, tc.pruned)
 			require.NoError(t, err)

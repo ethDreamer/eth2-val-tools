@@ -1153,7 +1153,7 @@ func TestPQKeysFlags(t *testing.T) {
 				"the network. full uses the default lifetime and hashes 2^32 slots " +
 				"per account.",
 		},
-		"keystores": {"true", "Write ERC-8519 keystores and passwords. Enabled for full trees and for supported development ranges with --devnet-pruning."},
+		"keystores": {"true", "Write ERC-8519 keystores and passwords. Enabled for full trees and supported development ranges when pruning is enabled."},
 		"xmss-cache": {
 			"true",
 			"Write the leanXMSS tree cache of every account, which a validator client loads " +

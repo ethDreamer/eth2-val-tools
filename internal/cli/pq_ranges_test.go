@@ -21,7 +21,7 @@ func TestPQLogLifetimeCommands(t *testing.T) {
 		return runCLI(t.Context(), append(args, options...)...)
 	}
 
-	_, stderr, code := run("pq-keys", "--xmss-log-lifetime=2", "--vrf-log-lifetime=0", "--devnet-pruning", "--gpu=off", "--out-loc", out)
+	_, stderr, code := run("pq-keys", "--xmss-log-lifetime=2", "--vrf-log-lifetime=0", "--gpu=off", "--out-loc", out)
 	require.Equal(t, 0, code, stderr)
 	want, stderr, code := run("pq-registration", "--xmss-leaves=0:3", "--vrf-slots=0:0")
 	require.Equal(t, 0, code, stderr)
@@ -29,8 +29,8 @@ func TestPQLogLifetimeCommands(t *testing.T) {
 	// Stored and freshly derived keys must produce the same signed registration.
 	for _, args := range [][]string{
 		{"--xmss-log-lifetime=2", "--vrf-log-lifetime=0"},
-		{"--xmss-log-lifetime=2", "--vrf-slots=0:0", "--keys-loc", out, "--devnet-pruning"},
-		{"--xmss-leaves=0:3", "--vrf-log-lifetime=0", "--keys-loc", out, "--devnet-pruning"},
+		{"--xmss-log-lifetime=2", "--vrf-slots=0:0", "--keys-loc", out},
+		{"--xmss-leaves=0:3", "--vrf-log-lifetime=0", "--keys-loc", out},
 	} {
 		got, stderr, code := run("pq-registration", args...)
 		require.Equal(t, 0, code, stderr)
@@ -50,20 +50,84 @@ func TestPQLogLifetimeCommands(t *testing.T) {
 		{"--xmss-log-lifetime=1", "over the leaves 0:3"},
 		{"--vrf-log-lifetime=1", "over the slots 0:0"},
 	} {
-		stdout, stderr, code := run("pq-registration", tc.option, "--keys-loc", out, "--devnet-pruning")
+		stdout, stderr, code := run("pq-registration", tc.option, "--keys-loc", out)
 		require.NotZero(t, code)
 		assert.Empty(t, stdout)
 		assert.Contains(t, stderr, tc.message)
 	}
 
-	_, stderr, code = run("pq-registration", "--xmss-log-lifetime=2", "--vrf-log-lifetime=0", "--keys-loc", out)
-	require.NotZero(t, code)
-	assert.Contains(t, stderr, "--devnet-pruning")
+	// Neither saved ranges nor explicit interval flags enable pruning. An explicit
+	// opt-out takes precedence even when the caller supplies both short lifetimes.
+	for _, options := range [][]string{
+		{"--keys-loc", out},
+		{"--keys-loc", out, "--xmss-leaves=0:3", "--vrf-slots=0:0"},
+		{"--keys-loc", out, "--xmss-log-lifetime=2", "--vrf-log-lifetime=0", "--devnet-pruning=false"},
+	} {
+		stdout, stderr, code := run("pq-registration", options...)
+		require.NotZero(t, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "devnet pruning is disabled")
+		assert.Contains(t, stderr, "matching log lifetime below 32")
+	}
+
+	// A short lifetime also enables range validation for the other active tree.
+	for _, tc := range []struct{ command, message string }{
+		{"pq-keys", "zero-based power-of-two ranges with devnet pruning enabled"},
+		{"pq-registration", "--vrf-slots must cover 0 through 2^b-1 when devnet pruning is enabled"},
+	} {
+		stdout, stderr, code := run(tc.command, "--xmss-log-lifetime=2", "--vrf-slots=1:7")
+		require.NotZero(t, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, tc.message)
+	}
 
 	// A builder needs only its XMSS lifetime.
 	builder, stderr, code := run("pq-registration", "--role=builder", "--xmss-log-lifetime=0")
 	require.Equal(t, 0, code, stderr)
 	assert.Empty(t, parseRegistrations(t, builder)[0].VRFData)
+}
+
+func TestPQKeysImplicitPruning(t *testing.T) {
+	requireLeanXMSS(t)
+	for _, tc := range []struct {
+		name         string
+		flags        []string
+		wantKeystore bool
+	}{
+		{"validator XMSS lifetime", []string{"--xmss-log-lifetime=0", "--vrf-slots=0:7"}, true},
+		{"validator VRF lifetime", []string{"--xmss-leaves=0:3", "--vrf-log-lifetime=0"}, true},
+		{"builder XMSS lifetime", []string{"--role=builder", "--xmss-log-lifetime=0"}, true},
+		{"intervals only", []string{"--xmss-leaves=0:3", "--vrf-slots=0:7"}, false},
+		{"explicit opt-out", []string{"--xmss-log-lifetime=0", "--vrf-log-lifetime=3", "--devnet-pruning=false"}, false},
+		{"builder ignores VRF lifetime", []string{"--role=builder", "--xmss-leaves=0:3", "--vrf-log-lifetime=0"}, false},
+		{"disabled VRF ignores lifetime", []string{"--vrf=false", "--xmss-leaves=0:3", "--vrf-log-lifetime=0"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := t.TempDir()
+			args := []string{"pq-keys", "--mnemonic", testMnemonic, "--chain-id", strconv.Itoa(testChainID), "--source-max=1", "--gpu=off", "--out-loc", out}
+			_, stderr, code := runCLI(t.Context(), append(args, tc.flags...)...)
+			require.Equal(t, 0, code, stderr)
+			files, err := filepath.Glob(filepath.Join(out, "keys", "*", "voting-keystore.json"))
+			require.NoError(t, err)
+			if tc.wantKeystore {
+				require.Len(t, files, 1)
+			} else {
+				require.Empty(t, files)
+			}
+		})
+	}
+}
+
+func TestPQRegistrationFullLifetimeDoesNotEnablePruning(t *testing.T) {
+	requireLeanXMSS(t)
+	// With no accounts requested the CLI can validate a nonstandard native range
+	// alongside a full VRF tree without hashing any slots.
+	common := []string{"pq-registration", "--mnemonic", testMnemonic, "--chain-id", "1", "--source-max=0"}
+	_, stderr, code := runCLI(t.Context(), append(common, "--xmss-leaves=1:2", "--vrf-log-lifetime=32")...)
+	require.Equal(t, 0, code, stderr)
+	_, stderr, code = runCLI(t.Context(), append(common, "--xmss-log-lifetime=32", "--vrf-slots=1:2")...)
+	require.NotZero(t, code)
+	assert.Contains(t, stderr, "load them with --keys-loc")
 }
 
 func TestPQLogLifetimeErrors(t *testing.T) {
