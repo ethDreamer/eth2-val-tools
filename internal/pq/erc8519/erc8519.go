@@ -286,7 +286,11 @@ func (b Binding) checkParameter(accountSeed [32]byte) error {
 	if err != nil {
 		return err
 	}
-	tree, err := xmss.NewTree(seed, pq.Range{Last: uint32((uint64(1) << b.XMSSLogLifetime) - 1)})
+	leaves, err := pq.RangeFromLogLifetime(b.XMSSLogLifetime)
+	if err != nil {
+		return err
+	}
+	tree, err := xmss.NewTree(seed, leaves)
 	if err != nil {
 		return err
 	}

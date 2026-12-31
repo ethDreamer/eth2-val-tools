@@ -32,8 +32,6 @@ type pqRegistrationOptions struct {
 	generation     uint64
 	devnetPruning  bool
 	role           string
-	xmssLeaves     string
-	vrfSlots       string
 	keysLoc        string
 	sweepThreshold uint16
 	maxParallel    int
@@ -94,10 +92,10 @@ func newPQRegistrationCmd(log logrus.FieldLogger) *cobra.Command {
 		"Path of the output of pq-keys (its --out-loc) for these accounts. The keys are "+
 			"loaded from it instead of built again, over the ranges they were built over: "+
 			"the way to register keys over large ranges.")
-	flags.StringVar(&opts.xmssLeaves, xmssLeavesFlag, "",
+	xmssRange.register(cmd,
 		xmssLeavesUsage+" The proof of possession is signed at the first leaf of the "+
 			"range. Not needed with --"+keysLocFlag+".")
-	flags.StringVar(&opts.vrfSlots, vrfSlotsFlag, "",
+	vrfRange.register(cmd,
 		vrfSlotsUsage+" Not needed with --"+keysLocFlag+".")
 	flags.Uint16Var(&opts.sweepThreshold, "sweep-threshold", 0,
 		"Little-endian sweep threshold encoded in validator registration calldata (unused for builders).")
@@ -126,62 +124,31 @@ func (o *pqRegistrationOptions) ranges(
 	flags := cmd.Flags()
 	withVRF := role == erc8517.RoleValidator
 
-	if stored == nil {
-		if leaves, err = parseRangeFlag(flags, xmssLeavesFlag, o.xmssLeaves); err != nil {
-			return leaves, slots, err
-		}
-
-		if withVRF {
-			if slots, err = parseRangeFlag(flags, vrfSlotsFlag, o.vrfSlots); err != nil {
-				return leaves, slots, err
-			}
-		}
-
-		return leaves, slots, nil
+	var savedLeaves, savedSlots *pq.Range
+	if stored != nil {
+		leaves = stored.Leaves()
+		savedLeaves = &leaves
+	}
+	if leaves, err = xmssRange.resolve(flags, savedLeaves); err != nil || !withVRF {
+		return leaves, slots, err
 	}
 
-	leaves = stored.Leaves()
-
-	if flags.Changed(xmssLeavesFlag) {
-		given, err := parseRangeFlag(flags, xmssLeavesFlag, o.xmssLeaves)
-		if err != nil {
-			return leaves, slots, err
+	if stored != nil {
+		var hasVRF bool
+		slots, hasVRF = stored.VRFSlots()
+		if !hasVRF {
+			return leaves, slots, fmt.Errorf("the keys of --%s have no VRF keys: pq-keys ran with --vrf=false",
+				keysLocFlag)
 		}
-
-		if given != leaves {
-			return leaves, slots, fmt.Errorf("--%s is %s, the keys of --%s are over the leaves %s",
-				xmssLeavesFlag, given, keysLocFlag, leaves)
+		// Only independent configuration may select a pruned VRF alongside full XMSS.
+		if !o.devnetPruning && leaves.Full() && !slots.Full() && !vrfRange.specified(flags) {
+			return leaves, slots, fmt.Errorf("specify --%s or --%s explicitly for full XMSS keys with pruned VRF slots",
+				vrfRange.interval, vrfRange.lifetime)
 		}
+		savedSlots = &slots
 	}
-
-	if !withVRF {
-		return leaves, slots, nil
-	}
-
-	slots, hasVRF := stored.VRFSlots()
-	if !hasVRF {
-		return leaves, slots, fmt.Errorf("the keys of --%s have no VRF keys: pq-keys ran with --vrf=false",
-			keysLocFlag)
-	}
-
-	// Full-range XMSS keys normally require a verified validator keystore. Only
-	// independent configuration may select a pruned VRF for a mixed-range devnet.
-	if !o.devnetPruning && leaves.Full() && !slots.Full() && !flags.Changed(vrfSlotsFlag) {
-		return leaves, slots, fmt.Errorf("specify --%s explicitly for full XMSS keys with pruned VRF slots", vrfSlotsFlag)
-	}
-	if flags.Changed(vrfSlotsFlag) {
-		given, err := parseRangeFlag(flags, vrfSlotsFlag, o.vrfSlots)
-		if err != nil {
-			return leaves, slots, err
-		}
-
-		if given != slots {
-			return leaves, slots, fmt.Errorf("--%s is %s, the keys of --%s are over the slots %s",
-				vrfSlotsFlag, given, keysLocFlag, slots)
-		}
-	}
-
-	return leaves, slots, nil
+	slots, err = vrfRange.resolve(flags, savedSlots)
+	return leaves, slots, err
 }
 
 func runPQRegistration(

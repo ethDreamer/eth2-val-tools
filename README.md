@@ -280,12 +280,14 @@ The keys are those of [leanVM](https://github.com/leanEthereum/leanVM) `0.25.0`,
 
 #### Ranges
 
-A key is built over a range: `--xmss-leaves` is the range of leaves a leanXMSS key signs at, `--vrf-slots` the range of slots a VRF key proves. Both are `first:last`, both ends included, or `full`.
+Pass the network's `xmss_log_lifetime` and `vrf_log_lifetime` values directly as `--xmss-log-lifetime` and `--vrf-log-lifetime`. Each takes an integer from 0 through 32. For example, `--xmss-log-lifetime=2 --vrf-log-lifetime=3` gives four signing leaves and eight VRF slots, both starting at zero. A value of 0 selects just index zero, and 32 selects the full tree.
+
+You can also specify inclusive ranges with `--xmss-leaves` and `--vrf-slots`. Each accepts `first:last` or `full`. Choose one form per tree. You can use a lifetime for XMSS and an explicit range for VRF, or vice versa.
 
 - `full`, all `2^32` leaves or slots, is the default lifetime. A full leanXMSS key takes minutes per account on a fast GPU and hours on a slow one; without a GPU it takes more than a day on one core, in one call of leanVM that can be neither stopped nor continued. Its tree cache is 80 MiB. A full VRF key takes seconds per account on a GPU and minutes on a CPU.
 - A key **pruned** to a smaller range is built in a time proportional to the range and is only usable at the leaves or slots of the range. It is **another key** than the full one and than the key of any other range: its public key or VRF root differs. This is what testnets use.
 
-So the ranges are parameters of the network, like the chain ID: every tool and every client has to use the same ones, and the genesis holds the public keys and roots of exactly these ranges. Neither flag has a default. `--vrf-slots` is not needed for builders and with `--vrf=false`.
+Use the ranges configured for the network. Its registered public keys and VRF roots depend on those ranges. Builders and validators generated with `--vrf=false` need only the XMSS setting.
 
 The generation, leanVM release and tree ranges are recorded in `<name>.json`. Generation and registration check them before using stored keys. Use a fresh generation whenever the XMSS lifetime changes, including across output directories. Each XMSS seed must be used with exactly one lifetime.
 
@@ -314,21 +316,23 @@ Flags:
       --source-max uint      Maximum account index in HD path range (excl.)
       --source-min uint      Minimum account index in HD path range (incl.)
       --vrf                  Hash the VRF key of every validator, for its VRF root and its VRF cache. Disable to generate validator public keys without keystores. (default true)
+      --vrf-log-lifetime b    ERC-8519 log lifetime b (0 through 32). Use the first 2^b slots. Alternative to --vrf-slots.
       --vrf-slots string     Slots the VRF keys of validators are built over: first:last, both included, or full. The VRF root of an account depends on the range: use the range of the network. full uses the default lifetime and hashes 2^32 slots per account.
       --xmss-cache           Write the leanXMSS tree cache of every account, which a validator client loads instead of building the key. (default true)
       --xmss-leaves string   Leaves the leanXMSS keys are built over: first:last, both included, or full. The public key of an account depends on the range: use the range of the network. full uses the default lifetime: minutes per account on a fast GPU, more than a day per account without one.
+      --xmss-log-lifetime b   ERC-8519 log lifetime b (0 through 32). Use the first 2^b leaves. Alternative to --xmss-leaves.
 ```
 
-`--chain-id` and `--xmss-leaves` are required, `--vrf-slots` for validators with VRF keys. On success the path of the `<name>.bin` file is printed to stdout.
+Supply `--chain-id` and a lifetime or range for each tree you generate. On success the command prints the path of the `<name>.bin` file to stdout.
 
-**Keystores.** A full-range account gets an [ERC-8519 keystore](https://eips.ethereum.org/EIPS/eip-8519) by default. On a development network, pass `--devnet-pruning` to export a keystore with a shorter XMSS or VRF lifetime. Each range must be `0:(2^b-1)` for an independently chosen integer `b` from 0 through 32. For example, `--xmss-leaves=0:3 --vrf-slots=0:7` gives four signing leaves and eight VRF slots. A builder needs only its XMSS range. Native-only generation remains available for other ranges and for validators built with `--vrf=false`.
+**Keystores.** A full-range account gets an [ERC-8519 keystore](https://eips.ethereum.org/EIPS/eip-8519) by default. On a development network, pass `--devnet-pruning` to export a keystore with a shorter XMSS or VRF lifetime. The lifetime flags select a valid ERC-8519 range directly. Native-only generation remains available for other ranges and for validators built with `--vrf=false`.
 
 **Migration from the earlier drafts.** Adding the generation child changes the PQ keys even for generation zero. Generate new key records, keystores, caches and registrations from the mnemonic and passphrase in a fresh output directory. Renaming the old records or appending `/0` to an old path cannot migrate a key. Keep the signing history and registration of each active key with that key.
 
 Example, four validators on a development network with chain ID 12345 and leanXMSS keys over the first `2^16` leaves and VRF keys over the first `2^20` slots:
 ```shell
 eth2-val-tools pq-keys --mnemonic="$(eth2-val-tools mnemonic)" --chain-id=12345 --generation=0 --devnet-pruning --source-min=0 --source-max=4 \
-  --xmss-leaves=0:65535 --vrf-slots=0:1048575 --out-loc=pq_keys
+  --xmss-log-lifetime=16 --vrf-log-lifetime=20 --out-loc=pq_keys
 ```
 
 #### Output files
@@ -399,8 +403,8 @@ The first leaf signs the proof of possession and nothing else: a leaf that signs
 
 The keys come from one of two places:
 
-- `--keys-loc` reads the native keys and ranges written by `pq-keys` for the requested generation. This is required for full XMSS trees. Keep the native XMSS cache generated by the default `--xmss-cache`. For full-range keystores, and for development keystores exported with `--devnet-pruning`, keep the matching keystore and password. Repeat `--devnet-pruning` at registration for a pruned keystore. The command checks the password, network, role, path, lifetimes, seed-derived XMSS parameter and registration fields before loading the signing cache. Explicit range flags must agree with the stored ranges.
-- Without `--keys-loc`, the leanXMSS key is built by leanVM over `--xmss-leaves` and the VRF key hashed on the CPU over `--vrf-slots`, for every account: 20 s per account for `2^20` leaves on an Apple M5 Max.
+- `--keys-loc` reads the native keys and ranges written by `pq-keys` for the requested generation. This is required for full XMSS trees. Keep the native XMSS cache generated by the default `--xmss-cache`. For full-range keystores, and for development keystores exported with `--devnet-pruning`, keep the matching keystore and password. Repeat `--devnet-pruning` at registration for a pruned keystore. The command checks the password, network, role, path, lifetimes, seed-derived XMSS parameter and registration fields before loading the signing cache. You can omit the lifetime and range flags when loading stored keys. If supplied, they must agree with the stored ranges.
+- Without `--keys-loc`, supply each tree’s lifetime or range as for `pq-keys`. Registration builds the XMSS key and hashes the validator’s VRF tree on the CPU.
 
 ```
 Create the EIP-8483 post-quantum registration requests of a range of accounts: the leanXMSS public key, the VRF data of validators, the proof of possession and the calldata for the registration contract. 1 json-encoded entry per line.
@@ -423,8 +427,10 @@ Flags:
       --source-max uint         Maximum account index in HD path range (excl.)
       --source-min uint         Minimum account index in HD path range (incl.)
       --sweep-threshold uint16  Little-endian sweep threshold encoded in validator registration calldata (unused for builders).
+      --vrf-log-lifetime b       ERC-8519 log lifetime b (0 through 32). Use the first 2^b slots. Alternative to --vrf-slots.
       --vrf-slots string        Slots the VRF keys of validators are built over: first:last, both included, or full. The VRF root of an account depends on the range: use the range of the network. full uses the default lifetime and hashes 2^32 slots per account. Not needed with --keys-loc.
       --xmss-leaves string      Leaves the leanXMSS keys are built over: first:last, both included, or full. The public key of an account depends on the range: use the range of the network. full uses the default lifetime: minutes per account on a fast GPU, more than a day per account without one. The proof of possession is signed at the first leaf of the range. Not needed with --keys-loc.
+      --xmss-log-lifetime b      ERC-8519 log lifetime b (0 through 32). Use the first 2^b leaves. Alternative to --xmss-leaves.
 ```
 
 One JSON object per account is printed: `account`, `path`, `bls_pubkey`, `xmss_pubkey`, `vrf_data` (validators), `pq_data` (the 40-byte public key `P || root`, then for a validator the 40-byte VRF root), `sweep_threshold` (validators), `leaf_index`, `signature` (the leanXMSS signature as leanVM encodes it, which starts with the leaf index in 4 big-endian bytes) and `calldata`, which is `bls_pubkey | pq_data | LE16(sweep_threshold) | signature` for a validator (2394 bytes) and `bls_pubkey | pq_data | signature` for a builder (2352 bytes). The call is made from the withdrawal address of the validator, or the execution address of the builder, with the fee the contract asks for, a fixed 0.0005 ETH.

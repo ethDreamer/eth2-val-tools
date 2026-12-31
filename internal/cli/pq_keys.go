@@ -8,7 +8,6 @@ import (
 
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	"github.com/ethpandaops/eth2-val-tools/internal/gpu"
 	"github.com/ethpandaops/eth2-val-tools/internal/pq"
@@ -61,9 +60,7 @@ type pqKeysOptions struct {
 	devnetPruning    bool
 	role             string
 	outLoc           string
-	xmssLeaves       string
 	vrf              bool
-	vrfSlots         string
 	keystores        bool
 	xmssCache        bool
 	maxParallel      int
@@ -103,11 +100,11 @@ func newPQKeysCmd(log logrus.FieldLogger, registry func() gpu.Registry) *cobra.C
 	flags.StringVar(&opts.outLoc, "out-loc", defaultOutLoc,
 		"Path of the output data: the key files, and the keys and secrets dirs of the "+
 			"keystores. An existing output is completed, not overwritten.")
-	flags.StringVar(&opts.xmssLeaves, xmssLeavesFlag, "", xmssLeavesUsage)
+	xmssRange.register(cmd, xmssLeavesUsage)
 	flags.BoolVar(&opts.vrf, "vrf", true,
 		"Hash the VRF key of every validator, for its VRF root and its VRF cache. "+
 			"Disable to generate validator public keys without keystores.")
-	flags.StringVar(&opts.vrfSlots, vrfSlotsFlag, "", vrfSlotsUsage)
+	vrfRange.register(cmd, vrfSlotsUsage)
 	flags.BoolVar(&opts.keystores, "keystores", true,
 		"Write ERC-8519 keystores and passwords. Enabled for full trees and for supported development ranges with --devnet-pruning.")
 	flags.BoolVar(&opts.xmssCache, "xmss-cache", true,
@@ -128,24 +125,9 @@ func newPQKeysCmd(log logrus.FieldLogger, registry func() gpu.Registry) *cobra.C
 	// The flags were just defined, which is all these calls can fail on.
 	_ = flags.MarkHidden("gpu-subtree-height")
 	_ = cmd.MarkFlagRequired("chain-id")
-	_ = cmd.MarkFlagRequired(xmssLeavesFlag)
+	cmd.MarkFlagsOneRequired(xmssRange.interval, xmssRange.lifetime)
 
 	return cmd
-}
-
-// parseRangeFlag parses the value of a range flag, which has no default: a key over
-// another range is another key, so the range is always the caller's choice.
-func parseRangeFlag(flags *pflag.FlagSet, name, value string) (pq.Range, error) {
-	if !flags.Changed(name) {
-		return pq.Range{}, fmt.Errorf("--%s is not set", name)
-	}
-
-	r, err := pq.ParseRange(value)
-	if err != nil {
-		return pq.Range{}, fmt.Errorf("bad --%s: %w", name, err)
-	}
-
-	return r, nil
 }
 
 func runPQKeys(
@@ -171,7 +153,7 @@ func runPQKeys(
 		return err
 	}
 
-	leaves, err := parseRangeFlag(cmd.Flags(), xmssLeavesFlag, opts.xmssLeaves)
+	leaves, err := xmssRange.resolve(cmd.Flags(), nil)
 	if err != nil {
 		return err
 	}
@@ -182,13 +164,10 @@ func runPQKeys(
 	var slots pq.Range
 
 	if withVRF {
-		if !cmd.Flags().Changed(vrfSlotsFlag) {
-			return fmt.Errorf(
-				"--%s is not set: validators have a VRF key, give its slots or pass --vrf=false",
-				vrfSlotsFlag)
+		if !vrfRange.specified(cmd.Flags()) {
+			return fmt.Errorf("validators need --%s or --%s unless --vrf=false", vrfRange.interval, vrfRange.lifetime)
 		}
-
-		if slots, err = parseRangeFlag(cmd.Flags(), vrfSlotsFlag, opts.vrfSlots); err != nil {
+		if slots, err = vrfRange.resolve(cmd.Flags(), nil); err != nil {
 			return err
 		}
 	}

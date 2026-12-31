@@ -725,7 +725,7 @@ func TestPQKeysCommandErrors(t *testing.T) {
 		{
 			name:   "no leaves",
 			args:   []string{"--mnemonic", testMnemonic, "--chain-id", "1", "--source-max", "1"},
-			stderr: `required flag(s) "xmss-leaves" not set`,
+			stderr: `at least one of the flags in the group [xmss-leaves xmss-log-lifetime] is required`,
 		},
 		{
 			name: "no slots for validators",
@@ -733,8 +733,7 @@ func TestPQKeysCommandErrors(t *testing.T) {
 				"--mnemonic", testMnemonic, "--chain-id", "1", "--source-max", "1",
 				"--xmss-leaves", "0:15",
 			},
-			stderr: "--vrf-slots is not set: validators have a VRF key, give its slots or " +
-				"pass --vrf=false",
+			stderr: "validators need --vrf-slots or --vrf-log-lifetime unless --vrf=false",
 		},
 		{
 			name:   "leaves that are no range",
@@ -1114,10 +1113,12 @@ func TestPQKeysFlags(t *testing.T) {
 		"leanXMSS leaves and a range of VRF slots.", cmd.Short)
 
 	assert.Equal(t, map[string]flagSpec{
-		"generation":     {"0", generationUsage},
-		"devnet-pruning": {"false", devnetPruningUsage},
-		"mnemonic":       {"", "Mnemonic to derive the post-quantum seeds from."},
-		"passphrase":     {"", "Optional BIP-39 passphrase of the mnemonic."},
+		"xmss-log-lifetime": {"", "ERC-8519 log lifetime `b` (0 through 32). Use the first 2^b leaves. Alternative to --xmss-leaves."},
+		"vrf-log-lifetime":  {"", "ERC-8519 log lifetime `b` (0 through 32). Use the first 2^b slots. Alternative to --vrf-slots."},
+		"generation":        {"0", generationUsage},
+		"devnet-pruning":    {"false", devnetPruningUsage},
+		"mnemonic":          {"", "Mnemonic to derive the post-quantum seeds from."},
+		"passphrase":        {"", "Optional BIP-39 passphrase of the mnemonic."},
 		"chain-id": {
 			"0",
 			"EIP-155 chain ID (DEPOSIT_CHAIN_ID) of the network the keys are used on, e.g. 1 " +

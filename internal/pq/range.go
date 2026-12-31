@@ -91,6 +91,14 @@ func (r Range) String() string {
 	return fmt.Sprintf("%d:%d", r.First, r.Last)
 }
 
+// RangeFromLogLifetime returns the inclusive ERC-8519 interval for b.
+func RangeFromLogLifetime(b uint8) (Range, error) {
+	if b > 32 {
+		return Range{}, fmt.Errorf("log lifetime %d is outside [0, 32]", b)
+	}
+	return Range{Last: uint32((uint64(1) << b) - 1)}, nil
+}
+
 // LogLifetime reports whether this is the ERC-8519 interval [0, 2^b - 1]
 // and returns b. Use 64-bit arithmetic for the full 2^32-element interval.
 func (r Range) LogLifetime() (uint8, bool) {

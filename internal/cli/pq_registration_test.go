@@ -263,12 +263,12 @@ func TestPQRegistrationCommandKeysLoc(t *testing.T) {
 		{
 			name:   "other leaves",
 			args:   []string{"--source-max", "1", "--keys-loc", out, "--xmss-leaves", "0:15"},
-			stderr: "--xmss-leaves is 0:15, the keys of --keys-loc are over the leaves 0:1500",
+			stderr: "--xmss-leaves selects 0:15, the keys of --keys-loc are over the leaves 0:1500",
 		},
 		{
 			name:   "other slots",
 			args:   []string{"--source-max", "1", "--keys-loc", out, "--vrf-slots", "0:15"},
-			stderr: "--vrf-slots is 0:15, the keys of --keys-loc are over the slots 0:262144",
+			stderr: "--vrf-slots selects 0:15, the keys of --keys-loc are over the slots 0:262144",
 		},
 		{
 			name: "an account that has no key",
@@ -370,7 +370,7 @@ func TestPQRegistrationCommandErrors(t *testing.T) {
 			args: []string{
 				"pq-registration", "--mnemonic", testMnemonic, "--chain-id", "1", "--source-max", "1",
 			},
-			stderr: "--xmss-leaves is not set",
+			stderr: "set --xmss-leaves or --xmss-log-lifetime",
 		},
 		{
 			name: "keys over all leaves that are not loaded",
@@ -399,7 +399,7 @@ func TestPQRegistrationCommandErrors(t *testing.T) {
 				"pq-registration", "--mnemonic", testMnemonic, "--chain-id", "1",
 				"--xmss-leaves", testXMSSLeaves, "--source-max", "1",
 			},
-			stderr: "--vrf-slots is not set",
+			stderr: "set --vrf-slots or --vrf-log-lifetime",
 		},
 		{
 			name: "no mnemonic",
@@ -453,12 +453,12 @@ func TestPQRegistrationFlags(t *testing.T) {
 
 	for _, name := range []string{
 		"mnemonic", "passphrase", "bls-mnemonic", "chain-id", "role", "source-min", "source-max",
-		"xmss-leaves", "vrf-slots", "keys-loc", "sweep-threshold", "max-parallel", "as-json-list", "generation", "devnet-pruning",
+		"xmss-leaves", "vrf-slots", "xmss-log-lifetime", "vrf-log-lifetime", "keys-loc", "sweep-threshold", "max-parallel", "as-json-list", "generation", "devnet-pruning",
 	} {
 		assert.Contains(t, flags, name)
 	}
 
-	assert.Len(t, flags, 15)
+	assert.Len(t, flags, 17)
 	assert.Equal(t, "validator", flags["role"].def)
 }
 
