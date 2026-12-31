@@ -76,7 +76,11 @@ func (s *vrfStage) run(ctx context.Context) error {
 		})
 	}
 
-	return g.Wait()
+	if err := g.Wait(); err != nil {
+		return err
+	}
+	// The last hash may have finished after cancellation with no more work to dispatch.
+	return ctx.Err()
 }
 
 // hashAccount makes sure the state of an account is in the state file, hashing the key

@@ -528,6 +528,7 @@ func TestVRFStageCancel(t *testing.T) {
 		after   int64
 	}{
 		{name: "cpu after one key", hashers: func() []vrf.Hasher { return []vrf.Hasher{vrf.NewCPUHasher()} }, after: 1},
+		{name: "cancel during the last key", hashers: func() []vrf.Hasher { return []vrf.Hasher{vrf.NewCPUHasher()} }, after: accounts},
 		{name: "device after three keys", hashers: func() []vrf.Hasher { return []vrf.Hasher{referenceHasher(0)} }, after: 3},
 		{
 			name:    "two devices after one key",
