@@ -55,7 +55,7 @@ const (
 
 	// LeanVM is the release of leanVM whose keys the files hold, as the parameters
 	// file names it.
-	LeanVM = "0.25"
+	LeanVM = "0.27"
 	// leanVMUnnamed is the release of the keys of a parameters file that names none.
 	leanVMUnnamed = "0.23"
 )
@@ -191,7 +191,7 @@ func (c Config) validate() error {
 		return err
 	}
 
-	if err := c.Leaves.Validate(); err != nil {
+	if _, err := c.Leaves.XMSSLogLifetime(); err != nil {
 		return fmt.Errorf("invalid leanXMSS leaves: %w", err)
 	}
 
@@ -411,7 +411,9 @@ func (p Params) checkGeneration(want uint64) error {
 // checkLeanVM fails unless the parameters file at path, with params, is of the keys of
 // LeanVM.
 func checkLeanVM(path string, params Params) error {
-	if params.LeanVM == LeanVM {
+	// The public keys and cache format for supported lifetimes are identical in these releases.
+	switch params.LeanVM {
+	case "0.25", "0.26", LeanVM:
 		return nil
 	}
 

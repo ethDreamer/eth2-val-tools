@@ -213,9 +213,6 @@ func runPQRegistration(
 	withVRF := role == erc8517.RoleValidator
 	keys.allowDevnetPruning = devnetPruningEnabled(cmd.Flags(), opts.devnetPruning, keys.leaves, keys.slots, withVRF)
 	if keys.allowDevnetPruning {
-		if _, ok := keys.leaves.LogLifetime(); !ok {
-			return fmt.Errorf("--%s must cover 0 through 2^b-1 when devnet pruning is enabled", xmssLeavesFlag)
-		}
 		if _, ok := keys.slots.LogLifetime(); withVRF && !ok {
 			return fmt.Errorf("--%s must cover 0 through 2^b-1 when devnet pruning is enabled", vrfSlotsFlag)
 		}

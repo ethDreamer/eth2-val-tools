@@ -65,6 +65,9 @@ func (f treeRangeFlags) resolve(flags *pflag.FlagSet, stored *pq.Range) (pq.Rang
 		given, err = pq.RangeFromLogLifetime(uint8(b))
 	} else {
 		given, err = pq.ParseRange(flag.Value.String())
+		if err == nil && f == xmssRange {
+			_, err = given.XMSSLogLifetime()
+		}
 	}
 	if err != nil {
 		return pq.Range{}, fmt.Errorf("bad --%s: %w", flag.Name, err)

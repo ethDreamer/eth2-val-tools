@@ -427,9 +427,8 @@ func TestXMSSStageBuilders(t *testing.T) {
 
 	ctx := context.Background()
 
-	// A key without a whole node of the cache, one of one whole node, and one of a
-	// whole node between two the range cuts.
-	for _, leaves := range []pq.Range{testLeaves, {First: 0, Last: 1023}, {First: 1020, Last: 2050}} {
+	// Exercise a partial cache node, a whole one, and multiple whole nodes.
+	for _, leaves := range []pq.Range{testLeaves, {First: 0, Last: 1023}, {Last: 4095}} {
 		t.Run(leaves.String(), func(t *testing.T) {
 			config := func() Config {
 				return Config{
@@ -472,9 +471,8 @@ func TestXMSSStageBuilders(t *testing.T) {
 // TestXMSSStageBuildersResume stops a key between two of its nodes and continues it:
 // the nodes the journal of the key names, and no others, are not hashed again.
 func TestXMSSStageBuildersResume(t *testing.T) {
-	// 3 nodes of the cache, of which the first and the last have a few leaves of the
-	// range and are hashed in no time.
-	leaves := pq.Range{First: 1020, Last: 2050}
+	// Four cache nodes allow a stop and resume halfway through the tree.
+	leaves := pq.Range{Last: 4095}
 
 	seeds, err := erc8517.Derive(testSeed(), 1, erc8517.RoleValidator, 0, 0)
 	require.NoError(t, err)
@@ -483,7 +481,7 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 	require.NoError(t, err)
 
 	// stoppedRun is a run of account 0, with keys that are continued from journalFrom
-	// nodes on, that was stopped when two of the three nodes were hashed.
+	// nodes on, that was stopped when two of the four nodes were hashed.
 	stoppedRun := func(t *testing.T, journalFrom int) xmssStageRun {
 		t.Helper()
 
@@ -540,9 +538,10 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 
 		asked, hook := resume(t, stage)
 
-		assert.Equal(t, [][2]int{{2, 1}}, asked)
+		assert.Equal(t, [][2]int{{2, 2}}, asked)
 		assert.Equal(t, []string{
-			"leanXMSS key of account 0: continued at 66%, 2 of 3 nodes are stored",
+			"leanXMSS key of account 0: continued at 50%, 2 of 4 nodes are stored",
+			"leanXMSS key of account 0: 75%",
 			"leanXMSS public key 1/1",
 		}, messages(hook, "leanXMSS"))
 
@@ -560,7 +559,7 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 		require.NoError(t, os.WriteFile(stage.cachePath(), caches, 0o644))
 
 		asked, _ := resume(t, stage)
-		assert.Equal(t, [][2]int{{1, 2}}, asked)
+		assert.Equal(t, [][2]int{{1, 3}}, asked)
 	})
 
 	t.Run("nodes without a journal are hashed again", func(t *testing.T) {
@@ -568,7 +567,7 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 		require.NoError(t, os.Remove(stage.cachePath()+".0.part"))
 
 		asked, _ := resume(t, stage)
-		assert.Equal(t, [][2]int{{0, 3}}, asked)
+		assert.Equal(t, [][2]int{{0, 4}}, asked)
 	})
 
 	t.Run("a journal a crash cut short", func(t *testing.T) {
@@ -581,7 +580,7 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, journal, 0o644))
 
 		asked, _ := resume(t, stage)
-		assert.Equal(t, [][2]int{{2, 1}}, asked)
+		assert.Equal(t, [][2]int{{2, 2}}, asked)
 	})
 
 	t.Run("records that name no nodes of the key", func(t *testing.T) {
@@ -593,7 +592,7 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 		journal := readFile(t, path)
 		record := journal[:journalRecordSize]
 
-		for _, change := range [][2]uint32{{7, 1}, {0, 0}, {2, 2}, {0, 4}} {
+		for _, change := range [][2]uint32{{7, 1}, {0, 0}, {3, 2}, {0, 5}} {
 			bad := append([]byte(nil), record...)
 			binary.LittleEndian.PutUint32(bad, change[0])
 			binary.LittleEndian.PutUint32(bad[4:], change[1])
@@ -603,7 +602,7 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, journal, 0o644))
 
 		asked, _ := resume(t, stage)
-		assert.Equal(t, [][2]int{{2, 1}}, asked)
+		assert.Equal(t, [][2]int{{2, 2}}, asked)
 	})
 
 	t.Run("a key of one job is hashed again", func(t *testing.T) {
@@ -613,7 +612,7 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 		assert.NoFileExists(t, stage.cachePath()+".0.part")
 
 		asked, hook := resume(t, stage)
-		assert.Equal(t, [][2]int{{0, 3}}, asked)
+		assert.Equal(t, [][2]int{{0, 4}}, asked)
 		assert.Empty(t, messages(hook, "leanXMSS key of account 0: continued"))
 	})
 

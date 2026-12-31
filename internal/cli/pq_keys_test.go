@@ -339,7 +339,7 @@ func TestPQKeysCommand(t *testing.T) {
 		require.Len(t, gpuKeys, 2*keygen.KeyRecordSize)
 		require.Len(t, gpuStates, 2*stateSize)
 		assert.Len(t, requireFile(t, gpuBase+".xmss"), 2*xmss.CacheSize(testLeaves))
-		assert.Equal(t, `{"generation":0,"leanvm":"0.25","xmss_leaves":"0:15","vrf_slots":"0:262144"}`+"\n",
+		assert.Equal(t, `{"generation":0,"leanvm":"0.27","xmss_leaves":"0:15","vrf_slots":"0:262144"}`+"\n",
 			string(requireFile(t, gpuBase+".json")))
 		assert.NoDirExists(t, filepath.Join(gpuOut, "keys"))
 
@@ -414,8 +414,8 @@ func TestPQKeysCommandXMSSOnGPU(t *testing.T) {
 	requireLeanXMSS(t)
 
 	const (
-		// Two whole nodes between two nodes the range cuts.
-		leaves     = "1000:3100"
+		// Two whole cache nodes for each GPU job.
+		leaves     = "0:2047"
 		gpuHashing = `msg="hashing leanXMSS keys on the gpu (cuda:0 (reference a), cuda:1 (reference b))"`
 		cpuHashing = `msg="hashing leanXMSS keys on the cpu: no gpu in use"`
 	)
@@ -442,7 +442,7 @@ func TestPQKeysCommandXMSSOnGPU(t *testing.T) {
 
 	gpuKeys := requireFile(t, gpuBase+".bin")
 	require.Len(t, gpuKeys, 3*keygen.KeyRecordSize)
-	assert.Equal(t, `{"generation":0,"leanvm":"0.25","xmss_leaves":"1000:3100"}`+"\n", string(requireFile(t, gpuBase+".json")))
+	assert.Equal(t, `{"generation":0,"leanvm":"0.27","xmss_leaves":"0:2047"}`+"\n", string(requireFile(t, gpuBase+".json")))
 
 	keystores, err := filepath.Glob(filepath.Join(gpuOut, "keys", "*", "voting-keystore.json"))
 	require.NoError(t, err)
@@ -488,7 +488,7 @@ func TestPQKeysCommandXMSSOnGPU(t *testing.T) {
 		assert.Empty(t, res.stdout)
 		assert.Contains(t, res.stderr, "\nfailed to generate post-quantum keys: "+
 			"failed to build the leanXMSS key of account 0 on cuda:0 (reference a): "+
-			"gpu hashed node 1 of level 10 to ")
+			"gpu hashed node 0 of level 10 to ")
 		f.cudaCounts.requireAllClosedOnce(t)
 	})
 }
@@ -535,7 +535,7 @@ func TestPQKeysCommandWithoutVRF(t *testing.T) {
 			assert.NotEqual(t, make([]byte, 40), keys[:40])
 			assert.Equal(t, make([]byte, 40), keys[40:], "no VRF root")
 			assert.NoFileExists(t, base+".vrf")
-			assert.Equal(t, `{"generation":0,"leanvm":"0.25","xmss_leaves":"0:15"}`+"\n", string(requireFile(t, base+".json")))
+			assert.Equal(t, `{"generation":0,"leanvm":"0.27","xmss_leaves":"0:15"}`+"\n", string(requireFile(t, base+".json")))
 
 			if c.caches > 0 {
 				assert.Len(t, requireFile(t, base+".xmss"), c.caches*xmss.CacheSize(testLeaves))
@@ -1141,7 +1141,7 @@ func TestPQKeysFlags(t *testing.T) {
 		},
 		"xmss-leaves": {
 			"",
-			"Leaves the leanXMSS keys are built over: first:last, both included, or full. " +
+			"Leaves the leanXMSS keys are built over: 0:last (2^b leaves), or full. " +
 				"The public key of an account depends on the range: use the range of the " +
 				"network. full uses the default lifetime: minutes per account on a " +
 				"fast GPU, more than a day per account without one.",

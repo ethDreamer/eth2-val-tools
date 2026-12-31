@@ -99,6 +99,18 @@ func RangeFromLogLifetime(b uint8) (Range, error) {
 	return Range{Last: uint32((uint64(1) << b) - 1)}, nil
 }
 
+// XMSSLogLifetime returns the pruned-key constructor argument accepted by leanVM.
+func (r Range) XMSSLogLifetime() (uint8, error) {
+	if err := r.Validate(); err != nil {
+		return 0, err
+	}
+	b, ok := r.LogLifetime()
+	if !ok {
+		return 0, fmt.Errorf("leanXMSS range %s must cover 0 through 2^b-1 (b from 0 through 32)", r)
+	}
+	return b, nil
+}
+
 // LogLifetime reports whether this is the ERC-8519 interval [0, 2^b - 1]
 // and returns b. Use 64-bit arithmetic for the full 2^32-element interval.
 func (r Range) LogLifetime() (uint8, bool) {

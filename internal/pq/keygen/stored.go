@@ -53,6 +53,10 @@ func OpenStored(dir string, seed []byte, chainID uint64, role erc8517.Role, gene
 		return nil, fmt.Errorf("bad leanXMSS leaves in %s: %w", s.base+paramsFileExt, err)
 	}
 
+	if _, err := s.leaves.XMSSLogLifetime(); err != nil {
+		return nil, fmt.Errorf("bad leanXMSS leaves in %s: %w", s.base+paramsFileExt, err)
+	}
+
 	if s.hasVRF = params.VRFSlots != ""; s.hasVRF {
 		if s.slots, err = pq.ParseRange(params.VRFSlots); err != nil {
 			return nil, fmt.Errorf("bad VRF slots in %s: %w", s.base+paramsFileExt, err)

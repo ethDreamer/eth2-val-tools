@@ -132,18 +132,18 @@ func TestPQRegistrationCommand(t *testing.T) {
 		assert.NotEqual(t, entries[0].XMSSPubkey, entry.XMSSPubkey)
 	})
 
-	t.Run("leaves from 1 on", func(t *testing.T) {
+	t.Run("custom sweep threshold", func(t *testing.T) {
 		stdout, stderr, code := runCLI(t.Context(),
-			pqRegistrationArgs("--source-max", "1", "--xmss-leaves", "1:15", "--sweep-threshold", "4660")...)
+			pqRegistrationArgs("--source-max", "1", "--sweep-threshold", "4660")...)
 		require.Equal(t, 0, code, stderr)
 
 		entry := parseRegistrations(t, stdout)[0]
-		assert.EqualValues(t, 1, entry.LeafIndex, "the proof is signed at the first leaf")
+		assert.EqualValues(t, 0, entry.LeafIndex, "the proof is signed at the first leaf")
 		require.NotNil(t, entry.SweepThreshold)
 		assert.EqualValues(t, 0x1234, *entry.SweepThreshold)
 		assert.Equal(t, []byte{0x34, 0x12}, unhex(t, entry.Calldata)[128:130])
-		assert.Equal(t, []byte{0, 0, 0, 1}, unhex(t, entry.Calldata)[130:134])
-		assert.Equal(t, []byte{0, 0, 0, 1}, unhex(t, entry.Signature)[:4])
+		assert.Equal(t, []byte{0, 0, 0, 0}, unhex(t, entry.Calldata)[130:134])
+		assert.Equal(t, []byte{0, 0, 0, 0}, unhex(t, entry.Signature)[:4])
 	})
 
 	t.Run("bls mnemonic", func(t *testing.T) {
@@ -196,8 +196,8 @@ func TestPQRegistrationCommand(t *testing.T) {
 func TestPQRegistrationCommandKeysLoc(t *testing.T) {
 	requireLeanXMSS(t)
 
-	// Leaves with a node of the tree cache the range cuts, slots as everywhere.
-	const leaves = "0:1500"
+	// Two whole XMSS cache nodes, with the usual VRF range.
+	const leaves = "0:2047"
 
 	out := t.TempDir()
 
@@ -263,7 +263,7 @@ func TestPQRegistrationCommandKeysLoc(t *testing.T) {
 		{
 			name:   "other leaves",
 			args:   []string{"--source-max", "1", "--keys-loc", out, "--xmss-leaves", "0:15"},
-			stderr: "--xmss-leaves selects 0:15, the keys of --keys-loc are over the leaves 0:1500",
+			stderr: "--xmss-leaves selects 0:15, the keys of --keys-loc are over the leaves 0:2047",
 		},
 		{
 			name:   "other slots",
