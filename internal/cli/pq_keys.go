@@ -34,7 +34,7 @@ const pqKeysWarning = `
 const (
 	xmssLeavesFlag  = "xmss-leaves"
 	vrfSlotsFlag    = "vrf-slots"
-	xmssLeavesUsage = "Leaves the leanXMSS keys are built over: first:last, both included, " +
+	xmssLeavesUsage = "Leaves the leanXMSS keys are built over: 0:last (2^b leaves), " +
 		"or full. The public key of an account depends on the range: use the range of the " +
 		"network. full uses the default lifetime: minutes per account on a fast GPU, " +
 		"more than a day per account without one."

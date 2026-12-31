@@ -44,7 +44,7 @@ const (
 	testStateSize = 40 + 8 + 16*40
 
 	// testParams is the parameters file of keys over testLeaves and testSlots.
-	testParams = `{"generation":0,"leanvm":"0.25","xmss_leaves":"0:15","vrf_slots":"0:255"}` + "\n"
+	testParams = `{"generation":0,"leanvm":"0.27","xmss_leaves":"0:15","vrf_slots":"0:255"}` + "\n"
 )
 
 // The ranges the keys of the tests are built over: small ones, built in no time.
@@ -311,7 +311,7 @@ func TestConfigValidate(t *testing.T) {
 	}{
 		{name: "test config", change: func(*Config) {}},
 		{name: "one leaf and one slot", change: func(cfg *Config) {
-			cfg.Leaves, cfg.VRFSlots = pq.Range{First: 5, Last: 5}, pq.Range{First: 9, Last: 9}
+			cfg.Leaves, cfg.VRFSlots = pq.Range{}, pq.Range{First: 9, Last: 9}
 		}},
 		{name: "full ranges", change: func(cfg *Config) {
 			cfg.Leaves, cfg.VRFSlots = pq.FullRange, pq.FullRange
@@ -574,7 +574,7 @@ func TestGenerateKeys(t *testing.T) {
 		before := readFile(t, base+".bin")
 
 		for _, change := range []func(cfg *Config){
-			func(cfg *Config) { cfg.Leaves = pq.Range{First: 0, Last: 16} },
+			func(cfg *Config) { cfg.Leaves = pq.Range{Last: 31} },
 			func(cfg *Config) { cfg.VRFSlots = pq.Range{First: 1, Last: 255} },
 			func(cfg *Config) { cfg.VRF = false },
 		} {
@@ -610,7 +610,7 @@ func TestGenerateKeys(t *testing.T) {
 
 			res, err := gen.Run(ctx)
 			require.EqualError(t, err, oldBase+ext+" is there without "+oldBase+".json: its keys "+
-				"are not those of leanVM 0.25, written by an earlier version of this tool, "+
+				"are not those of leanVM 0.27, written by an earlier version of this tool, "+
 				"use another output directory")
 			assert.Nil(t, res)
 
@@ -635,7 +635,7 @@ func TestGenerateKeys(t *testing.T) {
 
 		res, err := gen.Run(ctx)
 		require.EqualError(t, err, oldBase+".json is of keys of leanVM 0.23, which are not those "+
-			"of leanVM 0.25: make the keys again in another output directory")
+			"of leanVM 0.27: make the keys again in another output directory")
 		assert.Nil(t, res)
 
 		assert.Equal(t, oldParams, string(readFile(t, oldBase+".json")))
@@ -675,7 +675,7 @@ func TestGenerateKeys(t *testing.T) {
 		assert.NotEqual(t, keys[:40], builderKeys[:40])
 
 		// The parameters of builders have no slots.
-		assert.Equal(t, `{"generation":0,"leanvm":"0.25","xmss_leaves":"0:15"}`+"\n", string(readFile(t, builderBase+".json")))
+		assert.Equal(t, `{"generation":0,"leanvm":"0.27","xmss_leaves":"0:15"}`+"\n", string(readFile(t, builderBase+".json")))
 
 		assert.NoDirExists(t, filepath.Join(out, "keys", "0x"+hex.EncodeToString(builderKeys[:40])))
 		assert.Equal(t, []string{"leanXMSS public key 1/1"}, messages(hook, ""))

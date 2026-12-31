@@ -114,7 +114,7 @@ type Tree struct {
 
 // NewTree derives the public parameter of the key of seed over leaves.
 func NewTree(seed [32]byte, leaves pq.Range) (*Tree, error) {
-	if err := leaves.Validate(); err != nil {
+	if _, err := leaves.XMSSLogLifetime(); err != nil {
 		return nil, err
 	}
 

@@ -128,14 +128,15 @@ func TestStored(t *testing.T) {
 			want   string
 		}{
 			{"not json", "{", true, "failed to decode "},
-			{"leanVM 0.23", `{"xmss_leaves":"0:15"}`, true, "is of keys of leanVM 0.23, which are not those of leanVM 0.25"},
+			{"leanVM 0.23", `{"xmss_leaves":"0:15"}`, true, "is of keys of leanVM 0.23, which are not those of leanVM 0.27"},
 			{"another leanVM", `{"leanvm":"0.24","xmss_leaves":"0:15"}`, true, "is of keys of leanVM 0.24"},
-			{"pre-generation metadata", `{"leanvm":"0.25","xmss_leaves":"0:15"}`, true, "predate ERC-8517 generations"},
-			{"wrong generation", `{"generation":1,"leanvm":"0.25","xmss_leaves":"0:15"}`, true, "stored generation 1 differs"},
-			{"no leaves", `{"generation":0,"leanvm":"0.25"}`, true, "bad leanXMSS leaves in "},
-			{"reversed leaves", `{"generation":0,"leanvm":"0.25","xmss_leaves":"2:1"}`, true, "bad leanXMSS leaves in "},
-			{"bad slots", `{"generation":0,"leanvm":"0.25","xmss_leaves":"0:15","vrf_slots":"x"}`, true, "bad VRF slots in "},
-			{"no key file", `{"generation":0,"leanvm":"0.25","xmss_leaves":"0:15"}`, false, "-1-validator-g0.bin: "},
+			{"pre-generation metadata", `{"leanvm":"0.27","xmss_leaves":"0:15"}`, true, "predate ERC-8517 generations"},
+			{"wrong generation", `{"generation":1,"leanvm":"0.27","xmss_leaves":"0:15"}`, true, "stored generation 1 differs"},
+			{"no leaves", `{"generation":0,"leanvm":"0.27"}`, true, "bad leanXMSS leaves in "},
+			{"reversed leaves", `{"generation":0,"leanvm":"0.27","xmss_leaves":"2:1"}`, true, "bad leanXMSS leaves in "},
+			{"unsupported 0.25 leaves", `{"generation":0,"leanvm":"0.25","xmss_leaves":"1:7"}`, true, "must cover 0 through 2^b-1"},
+			{"bad slots", `{"generation":0,"leanvm":"0.27","xmss_leaves":"0:15","vrf_slots":"x"}`, true, "bad VRF slots in "},
+			{"no key file", `{"generation":0,"leanvm":"0.27","xmss_leaves":"0:15"}`, false, "-1-validator-g0.bin: "},
 		}
 
 		for _, tt := range tests {

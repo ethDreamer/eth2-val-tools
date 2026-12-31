@@ -120,10 +120,10 @@ func TestPQKeysImplicitPruning(t *testing.T) {
 
 func TestPQRegistrationFullLifetimeDoesNotEnablePruning(t *testing.T) {
 	requireLeanXMSS(t)
-	// With no accounts requested the CLI can validate a nonstandard native range
+	// With no accounts requested the CLI can validate a short native XMSS range
 	// alongside a full VRF tree without hashing any slots.
 	common := []string{"pq-registration", "--mnemonic", testMnemonic, "--chain-id", "1", "--source-max=0"}
-	_, stderr, code := runCLI(t.Context(), append(common, "--xmss-leaves=1:2", "--vrf-log-lifetime=32")...)
+	_, stderr, code := runCLI(t.Context(), append(common, "--xmss-leaves=0:3", "--vrf-log-lifetime=32")...)
 	require.Equal(t, 0, code, stderr)
 	_, stderr, code = runCLI(t.Context(), append(common, "--xmss-log-lifetime=32", "--vrf-slots=1:2")...)
 	require.NotZero(t, code)
@@ -140,6 +140,8 @@ func TestPQLogLifetimeErrors(t *testing.T) {
 		}{
 			{"two XMSS forms", []string{"--xmss-leaves=0:3", "--xmss-log-lifetime=2"}, "none of the others can be"},
 			{"two VRF forms", []string{"--xmss-log-lifetime=0", "--vrf-slots=0:7", "--vrf-log-lifetime=2"}, "none of the others can be"},
+			{"nonzero XMSS start", []string{"--xmss-leaves=1:2"}, "must cover 0 through 2^b-1"},
+			{"non-power-of-two XMSS", []string{"--xmss-leaves=0:4"}, "must cover 0 through 2^b-1"},
 			{"negative XMSS", []string{"--xmss-log-lifetime=-1"}, "bad --xmss-log-lifetime"},
 			{"VRF above 32", []string{"--xmss-log-lifetime=0", "--vrf-log-lifetime=33"}, "bad --vrf-log-lifetime"},
 			{"fractional XMSS", []string{"--xmss-log-lifetime=2.5"}, "bad --xmss-log-lifetime"},
