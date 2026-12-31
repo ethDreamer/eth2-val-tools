@@ -1161,7 +1161,7 @@ func TestPQKeysFlags(t *testing.T) {
 		},
 		"max-parallel": {
 			strconv.Itoa(runtime.NumCPU()),
-			"Configure maximum number of worker routines deriving public keys.",
+			"Maximum number of accounts processed concurrently during CPU leanXMSS generation and keystore export.",
 		},
 		"gpu": {
 			"auto",

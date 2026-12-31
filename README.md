@@ -310,7 +310,7 @@ Flags:
       --gpu string           GPUs to hash the leanXMSS and VRF keys on: auto (all GPUs of the first of metal, cuda and opencl this machine has, else the cpu), off, all, metal, cuda, opencl, or devices like cuda:0,opencl:1 (see the devices command). (default "auto")
   -h, --help                 help for pq-keys
       --keystores             Write ERC-8519 keystores and passwords. Enabled for full trees and supported development ranges when pruning is enabled. (default true)
-      --max-parallel int     Configure maximum number of worker routines deriving public keys. (default 32)
+      --max-parallel int     Maximum number of accounts processed concurrently during CPU leanXMSS generation and keystore export. (default 32)
       --mnemonic string      Mnemonic to derive the post-quantum seeds from.
       --out-loc string       Path of the output data: the key files, and the keys and secrets dirs of the keystores. An existing output is completed, not overwritten. (default "assigned_data")
       --passphrase string    Optional BIP-39 passphrase of the mnemonic.
@@ -327,7 +327,7 @@ Flags:
 
 Supply `--chain-id` and a lifetime or range for each tree you generate. On success the command prints the path of the `<name>.bin` file to stdout.
 
-**Keystores.** A full-range account gets an [ERC-8519 keystore](https://eips.ethereum.org/EIPS/eip-8519) by default. Passing a log lifetime below 32 for either tree you generate enables development-network pruning. For example, `--xmss-log-lifetime=2 --vrf-log-lifetime=3` exports a pruned validator keystore. When using only inclusive ranges, add `--devnet-pruning` to export a pruned keystore. An explicit `--devnet-pruning=false` overrides the lifetime shortcut. Use `--keystores=false` for native-only generation.
+**Keystores.** A full-range account gets an [ERC-8519 keystore](https://eips.ethereum.org/EIPS/eip-8519) by default. Passing a log lifetime below 32 for either tree you generate enables development-network pruning. For example, `--xmss-log-lifetime=2 --vrf-log-lifetime=3` exports a pruned validator keystore. When using only inclusive ranges, add `--devnet-pruning` to export a pruned keystore. An explicit `--devnet-pruning=false` overrides the lifetime shortcut. Use `--keystores=false` for native-only generation. By default the tool exports one keystore per available CPU core in parallel. Set `--max-parallel` to limit the number of simultaneous exports, including when exporting from existing native records.
 
 **Migration from the earlier drafts.** Adding the generation child changes the PQ keys even for generation zero. Generate new key records, keystores, caches and registrations from the mnemonic and passphrase in a fresh output directory. Renaming the old records or appending `/0` to an old path cannot migrate a key. Keep the signing history and registration of each active key with that key.
 

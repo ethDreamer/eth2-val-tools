@@ -110,10 +110,8 @@ func newPQKeysCmd(log logrus.FieldLogger, registry func() gpu.Registry) *cobra.C
 	flags.BoolVar(&opts.xmssCache, "xmss-cache", true,
 		"Write the leanXMSS tree cache of every account, which a validator client loads "+
 			"instead of building the key.")
-	// Not registerMaxParallel: the old tool described the flag of this command in
-	// its own words.
 	flags.IntVar(&opts.maxParallel, "max-parallel", runtime.NumCPU(),
-		"Configure maximum number of worker routines deriving public keys.")
+		"Maximum number of accounts processed concurrently during CPU leanXMSS generation and keystore export.")
 	flags.StringVar(&opts.gpu, "gpu", gpuSelectorAuto,
 		"GPUs to hash the leanXMSS and VRF keys on: auto (all GPUs of the first of metal, cuda and "+
 			"opencl this machine has, else the cpu), off, all, metal, cuda, opencl, or "+
