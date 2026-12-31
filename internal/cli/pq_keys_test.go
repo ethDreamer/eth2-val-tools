@@ -234,7 +234,7 @@ func pqKeysBase(t *testing.T, out string, role erc8517.Role) string {
 	seed, err := mnemonic.Seed(testMnemonic, "")
 	require.NoError(t, err)
 
-	return filepath.Join(out, keygen.FileBase(seed, testChainID, role))
+	return filepath.Join(out, keygen.FileBase(seed, testChainID, role, 0))
 }
 
 func requireFile(t *testing.T, path string) []byte {
@@ -339,7 +339,7 @@ func TestPQKeysCommand(t *testing.T) {
 		require.Len(t, gpuKeys, 2*keygen.KeyRecordSize)
 		require.Len(t, gpuStates, 2*stateSize)
 		assert.Len(t, requireFile(t, gpuBase+".xmss"), 2*xmss.CacheSize(testLeaves))
-		assert.Equal(t, `{"leanvm":"0.25","xmss_leaves":"0:15","vrf_slots":"0:262144"}`+"\n",
+		assert.Equal(t, `{"generation":0,"leanvm":"0.25","xmss_leaves":"0:15","vrf_slots":"0:262144"}`+"\n",
 			string(requireFile(t, gpuBase+".json")))
 		assert.NoDirExists(t, filepath.Join(gpuOut, "keys"))
 
@@ -355,7 +355,7 @@ func TestPQKeysCommand(t *testing.T) {
 		seed, err := mnemonic.Seed(testMnemonic, "")
 		require.NoError(t, err)
 
-		seeds, err := erc8517.Derive(seed, testChainID, erc8517.RoleValidator, 1)
+		seeds, err := erc8517.Derive(seed, testChainID, erc8517.RoleValidator, 1, 0)
 		require.NoError(t, err)
 
 		want, err := vrf.ComputeKey(t.Context(), *seeds.VRF, testSlots)
@@ -442,7 +442,7 @@ func TestPQKeysCommandXMSSOnGPU(t *testing.T) {
 
 	gpuKeys := requireFile(t, gpuBase+".bin")
 	require.Len(t, gpuKeys, 3*keygen.KeyRecordSize)
-	assert.Equal(t, `{"leanvm":"0.25","xmss_leaves":"1000:3100"}`+"\n", string(requireFile(t, gpuBase+".json")))
+	assert.Equal(t, `{"generation":0,"leanvm":"0.25","xmss_leaves":"1000:3100"}`+"\n", string(requireFile(t, gpuBase+".json")))
 
 	keystores, err := filepath.Glob(filepath.Join(gpuOut, "keys", "*", "voting-keystore.json"))
 	require.NoError(t, err)
@@ -535,7 +535,7 @@ func TestPQKeysCommandWithoutVRF(t *testing.T) {
 			assert.NotEqual(t, make([]byte, 40), keys[:40])
 			assert.Equal(t, make([]byte, 40), keys[40:], "no VRF root")
 			assert.NoFileExists(t, base+".vrf")
-			assert.Equal(t, `{"leanvm":"0.25","xmss_leaves":"0:15"}`+"\n", string(requireFile(t, base+".json")))
+			assert.Equal(t, `{"generation":0,"leanvm":"0.25","xmss_leaves":"0:15"}`+"\n", string(requireFile(t, base+".json")))
 
 			if c.caches > 0 {
 				assert.Len(t, requireFile(t, base+".xmss"), c.caches*xmss.CacheSize(testLeaves))
@@ -1114,8 +1114,10 @@ func TestPQKeysFlags(t *testing.T) {
 		"leanXMSS leaves and a range of VRF slots.", cmd.Short)
 
 	assert.Equal(t, map[string]flagSpec{
-		"mnemonic":   {"", "Mnemonic to derive the post-quantum seeds from."},
-		"passphrase": {"", "Optional BIP-39 passphrase of the mnemonic."},
+		"generation":     {"0", generationUsage},
+		"devnet-pruning": {"false", devnetPruningUsage},
+		"mnemonic":       {"", "Mnemonic to derive the post-quantum seeds from."},
+		"passphrase":     {"", "Optional BIP-39 passphrase of the mnemonic."},
 		"chain-id": {
 			"0",
 			"EIP-155 chain ID (DEPOSIT_CHAIN_ID) of the network the keys are used on, e.g. 1 " +
@@ -1140,17 +1142,17 @@ func TestPQKeysFlags(t *testing.T) {
 			"",
 			"Leaves the leanXMSS keys are built over: first:last, both included, or full. " +
 				"The public key of an account depends on the range: use the range of the " +
-				"network. full is the key of the specification: minutes per account on a " +
+				"network. full uses the default lifetime: minutes per account on a " +
 				"fast GPU, more than a day per account without one.",
 		},
 		"vrf-slots": {
 			"",
 			"Slots the VRF keys of validators are built over: first:last, both included, " +
 				"or full. The VRF root of an account depends on the range: use the range of " +
-				"the network. full is the key of the specification and hashes 2^32 slots " +
+				"the network. full uses the default lifetime and hashes 2^32 slots " +
 				"per account.",
 		},
-		"keystores": {"true", "Write ERC-8519 keystores and passwords. Defaults to enabled for full-range keys only."},
+		"keystores": {"true", "Write ERC-8519 keystores and passwords. Enabled for full trees and for supported development ranges with --devnet-pruning."},
 		"xmss-cache": {
 			"true",
 			"Write the leanXMSS tree cache of every account, which a validator client loads " +

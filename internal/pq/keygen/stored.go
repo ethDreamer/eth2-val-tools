@@ -16,17 +16,18 @@ import (
 // Stored reads the keys a Generator wrote to a directory, for the accounts of one seed,
 // chain and role. It is safe for concurrent use. Close releases its files.
 type Stored struct {
-	base   string
-	leaves pq.Range
-	slots  pq.Range
-	hasVRF bool
-	keys   *recordFile
-	caches *recordFile // nil when the directory has no tree caches
+	base            string
+	leaves          pq.Range
+	slots           pq.Range
+	hasVRF          bool
+	prunedKeystores bool
+	keys            *recordFile
+	caches          *recordFile // nil when the directory has no tree caches
 }
 
 // OpenStored opens the key files of the accounts of seed on a chain with a role in dir.
-func OpenStored(dir string, seed []byte, chainID uint64, role erc8517.Role) (*Stored, error) {
-	s := &Stored{base: filepath.Join(dir, FileBase(seed, chainID, role))}
+func OpenStored(dir string, seed []byte, chainID uint64, role erc8517.Role, generation uint64) (*Stored, error) {
+	s := &Stored{base: filepath.Join(dir, FileBase(seed, chainID, role, generation))}
 
 	//nolint:gosec // G304: the path is in the directory the caller asked for.
 	data, err := os.ReadFile(s.base + paramsFileExt)
@@ -44,6 +45,10 @@ func OpenStored(dir string, seed []byte, chainID uint64, role erc8517.Role) (*St
 		return nil, err
 	}
 
+	if err := params.checkGeneration(generation); err != nil {
+		return nil, err
+	}
+	s.prunedKeystores = params.PrunedKeystores
 	if s.leaves, err = pq.ParseRange(params.XMSSLeaves); err != nil {
 		return nil, fmt.Errorf("bad leanXMSS leaves in %s: %w", s.base+paramsFileExt, err)
 	}
@@ -111,9 +116,9 @@ func (s *Stored) VRFRoot(account uint64) ([rootSize]byte, error) {
 	return root, nil
 }
 
-// RegistrationBinding reads the registration fields once. Full-range accounts
-// require the matching password-verified keystore before opening a signing cache.
-func (s *Stored) RegistrationBinding(account uint64, seed [32]byte, chainID uint64, role erc8517.Role) (erc8519.Binding, error) {
+// RegistrationBinding verifies stored registration fields before loading the signing cache.
+// Native-only devnet records can be read without a keystore.
+func (s *Stored) RegistrationBinding(account uint64, seed [32]byte, chainID uint64, role erc8517.Role, allowDevnetPruning bool) (erc8519.Binding, error) {
 	pubkey, err := s.PublicKey(account)
 	if err != nil {
 		return erc8519.Binding{}, err
@@ -126,20 +131,20 @@ func (s *Stored) RegistrationBinding(account uint64, seed [32]byte, chainID uint
 		}
 		binding.VRFRoot = &root
 	}
-	if !s.leaves.Full() {
-		return binding, nil
-	}
 	file, password := keystorePaths(filepath.Dir(s.base), pubkey)
-	if role == erc8517.RoleValidator && !s.slots.Full() {
-		// A mixed-range devnet may have native records only. If a keystore
-		// accompanies the XMSS key, its authenticated VRF root still applies.
+	pruned := !s.leaves.Full() || (role == erc8517.RoleValidator && !s.slots.Full())
+	if pruned && !allowDevnetPruning && !s.prunedKeystores {
+		// Native devnet runs can have no keystore. Never ignore an existing one.
 		if _, err := os.Lstat(file); errors.Is(err, os.ErrNotExist) {
 			return binding, nil
 		} else if err != nil {
 			return erc8519.Binding{}, err
 		}
 	}
-	if err := verifyKeystore(file, password, seed, binding); err != nil {
+	if err := setLifetimes(&binding, s.leaves, s.slots); err != nil {
+		return erc8519.Binding{}, err
+	}
+	if err := verifyKeystore(file, password, seed, binding, allowDevnetPruning); err != nil {
 		return erc8519.Binding{}, err
 	}
 	return binding, nil

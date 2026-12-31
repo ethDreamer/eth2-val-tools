@@ -140,7 +140,7 @@ func (s *vrfStage) hashAccount(
 
 // hashKey hashes the key of an account on a hasher.
 func (s *vrfStage) hashKey(ctx context.Context, hasher vrf.Hasher, account uint64) (vrf.Key, error) {
-	accountSeed, err := erc8517.AccountSeed(s.cfg.Seed, s.cfg.ChainID, s.cfg.Role, account)
+	accountSeed, err := erc8517.AccountSeed(s.cfg.Seed, s.cfg.ChainID, s.cfg.Role, account, s.cfg.Generation)
 	if err != nil {
 		return vrf.Key{}, fmt.Errorf("failed to derive the seed of account %d: %w", account, err)
 	}

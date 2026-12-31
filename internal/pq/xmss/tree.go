@@ -391,13 +391,13 @@ func hashNodes(ctx context.Context, t *Tree, first uint32, nodes []Node) error {
 	return g.Wait()
 }
 
-// KeystoreCache converts a full leanVM cache to ERC-8519 level 13 and checks its
+// KeystoreCache converts a zero-based power-of-two leanVM cache to ERC-8519 level 13 and checks its
 // root. It uses the native cache buffer as scratch space.
 func (t *Tree) KeystoreCache(cache []byte, pubkey [PublicKeySize]byte) ([]byte, error) {
 	const exportLevel = 13
-	if !t.leaves.Full() || len(cache) != CacheSize(pq.FullRange) ||
-		binary.LittleEndian.Uint32(cache[:4]) != 0 || binary.LittleEndian.Uint32(cache[4:8]) != pq.FullRange.Last {
-		return nil, fmt.Errorf("expected a full-range leanXMSS cache")
+	if _, ok := t.leaves.LogLifetime(); !ok || len(cache) != CacheSize(t.leaves) ||
+		binary.LittleEndian.Uint32(cache[:4]) != 0 || binary.LittleEndian.Uint32(cache[4:8]) != t.leaves.Last {
+		return nil, fmt.Errorf("leanXMSS cache range or length differs from the keystore")
 	}
 	if t.param != (Node)(pubkey[:NodeSize]) {
 		return nil, fmt.Errorf("leanXMSS public parameter does not match the seed")
@@ -405,15 +405,24 @@ func (t *Tree) KeystoreCache(cache []byte, pubkey [PublicKeySize]byte) ([]byte, 
 	nodes := cache[cacheHeaderSize:]
 	var out []byte
 	for level := CacheLevel + 1; level <= TreeHeight; level++ {
-		count := len(nodes) / (2 * NodeSize)
-		for i := range count {
-			pair := nodes[2*i*NodeSize:]
-			parent := t.parent(level, uint32(i), Node(pair[:NodeSize]), Node(pair[NodeSize:2*NodeSize]))
-			copy(nodes[i*NodeSize:], parent[:])
+		if len(nodes) == NodeSize {
+			// Above the lifetime only the left child intersects the active leaves.
+			parent := t.parent(level, 0, Node(nodes), t.surrogate(level-1, 1))
+			copy(nodes, parent[:])
+		} else {
+			count := len(nodes) / (2 * NodeSize)
+			for i := range count {
+				pair := nodes[2*i*NodeSize:]
+				parent := t.parent(level, uint32(i), Node(pair[:NodeSize]), Node(pair[NodeSize:2*NodeSize]))
+				copy(nodes[i*NodeSize:], parent[:])
+			}
+			nodes = nodes[:count*NodeSize]
 		}
-		nodes = nodes[:count*NodeSize]
 		if level == exportLevel {
-			out = append([]byte{1, exportLevel}, nodes...)
+			out = make([]byte, 0, 2+cacheHeaderSize+len(nodes))
+			out = append(out, 1, exportLevel)
+			out = append(out, cache[:cacheHeaderSize]...)
+			out = append(out, nodes...)
 		}
 	}
 	if Node(nodes) != Node(pubkey[NodeSize:]) {

@@ -37,11 +37,11 @@ const (
 	vrfSlotsFlag    = "vrf-slots"
 	xmssLeavesUsage = "Leaves the leanXMSS keys are built over: first:last, both included, " +
 		"or full. The public key of an account depends on the range: use the range of the " +
-		"network. full is the key of the specification: minutes per account on a fast GPU, " +
+		"network. full uses the default lifetime: minutes per account on a fast GPU, " +
 		"more than a day per account without one."
 	vrfSlotsUsage = "Slots the VRF keys of validators are built over: first:last, both " +
 		"included, or full. The VRF root of an account depends on the range: use the range " +
-		"of the network. full is the key of the specification and hashes 2^32 slots per " +
+		"of the network. full uses the default lifetime and hashes 2^32 slots per " +
 		"account."
 )
 
@@ -57,6 +57,8 @@ type pqKeysOptions struct {
 	mnemonic         string
 	passphrase       string
 	chainID          uint64
+	generation       uint64
+	devnetPruning    bool
 	role             string
 	outLoc           string
 	xmssLeaves       string
@@ -90,6 +92,8 @@ func newPQKeysCmd(log logrus.FieldLogger, registry func() gpu.Registry) *cobra.C
 		"Mnemonic to derive the post-quantum seeds from.")
 	flags.StringVar(&opts.passphrase, "passphrase", "",
 		"Optional BIP-39 passphrase of the mnemonic.")
+	flags.BoolVar(&opts.devnetPruning, "devnet-pruning", false, devnetPruningUsage)
+	flags.Uint64Var(&opts.generation, "generation", 0, generationUsage)
 	flags.Uint64Var(&opts.chainID, "chain-id", 0,
 		"EIP-155 chain ID (DEPOSIT_CHAIN_ID) of the network the keys are used on, e.g. 1 "+
 			"for mainnet.")
@@ -105,7 +109,7 @@ func newPQKeysCmd(log logrus.FieldLogger, registry func() gpu.Registry) *cobra.C
 			"Disable to generate validator public keys without keystores.")
 	flags.StringVar(&opts.vrfSlots, vrfSlotsFlag, "", vrfSlotsUsage)
 	flags.BoolVar(&opts.keystores, "keystores", true,
-		"Write ERC-8519 keystores and passwords. Defaults to enabled for full-range keys only.")
+		"Write ERC-8519 keystores and passwords. Enabled for full trees and for supported development ranges with --devnet-pruning.")
 	flags.BoolVar(&opts.xmssCache, "xmss-cache", true,
 		"Write the leanXMSS tree cache of every account, which a validator client loads "+
 			"instead of building the key.")
@@ -156,6 +160,9 @@ func runPQKeys(
 		return err
 	}
 
+	if err := erc8517.ValidateGeneration(opts.generation); err != nil {
+		return err
+	}
 	if err := opts.accounts.validate(); err != nil {
 		return err
 	}
@@ -186,27 +193,29 @@ func runPQKeys(
 		}
 	}
 
-	seed, err := mnemonicSeed("bad mnemonic", opts.mnemonic, opts.passphrase)
+	seed, err := pqMnemonicSeed(opts.mnemonic, opts.passphrase)
 	if err != nil {
 		return err
 	}
 
 	cfg := keygen.Config{
-		Seed:        seed,
-		ChainID:     opts.chainID,
-		Role:        role,
-		AccountMin:  opts.accounts.min,
-		AccountMax:  opts.accounts.max,
-		OutDir:      opts.outLoc,
-		Leaves:      leaves,
-		VRF:         opts.vrf,
-		VRFSlots:    slots,
-		Keystores:   opts.keystores,
-		XMSSCache:   opts.xmssCache,
-		MaxParallel: opts.maxParallel,
+		Seed:               seed,
+		ChainID:            opts.chainID,
+		Generation:         opts.generation,
+		AllowDevnetPruning: opts.devnetPruning,
+		Role:               role,
+		AccountMin:         opts.accounts.min,
+		AccountMax:         opts.accounts.max,
+		OutDir:             opts.outLoc,
+		Leaves:             leaves,
+		VRF:                opts.vrf,
+		VRFSlots:           slots,
+		Keystores:          opts.keystores,
+		XMSSCache:          opts.xmssCache,
+		MaxParallel:        opts.maxParallel,
 	}
 
-	if !cmd.Flags().Changed("keystores") && !cfg.CanWriteKeystores() {
+	if !opts.devnetPruning && !cmd.Flags().Changed("keystores") && !cfg.CanWriteKeystores() {
 		cfg.Keystores = false
 	}
 
@@ -296,7 +305,7 @@ func runPQKeys(
 	}
 
 	if !cmd.Flags().Changed("keystores") && !cfg.Keystores {
-		log.Info("Skipping ERC-8519 keystores for keys without full trees")
+		log.Info("Writing native records only for this tree configuration")
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout(), result.KeyFile); err != nil {
 		return fmt.Errorf("failed to write output: %w", err)

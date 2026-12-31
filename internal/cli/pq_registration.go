@@ -29,6 +29,8 @@ type pqRegistrationOptions struct {
 	passphrase     string
 	blsMnemonic    string
 	chainID        uint64
+	generation     uint64
+	devnetPruning  bool
 	role           string
 	xmssLeaves     string
 	vrfSlots       string
@@ -80,6 +82,8 @@ func newPQRegistrationCmd(log logrus.FieldLogger) *cobra.Command {
 			"ever be registered for one BLS key: its proof of possession is signed at "+
 			"the first leaf of its range, and two proofs for two BLS keys reveal the "+
 			"post-quantum key.")
+	flags.BoolVar(&opts.devnetPruning, "devnet-pruning", false, devnetPruningUsage)
+	flags.Uint64Var(&opts.generation, "generation", 0, generationUsage)
 	flags.Uint64Var(&opts.chainID, "chain-id", 0,
 		"EIP-155 chain ID of the network: the chain level of the ERC-8517 paths, and the "+
 			"chain the proofs of possession are bound to.")
@@ -162,7 +166,7 @@ func (o *pqRegistrationOptions) ranges(
 
 	// Full-range XMSS keys normally require a verified validator keystore. Only
 	// independent configuration may select a pruned VRF for a mixed-range devnet.
-	if leaves.Full() && !slots.Full() && !flags.Changed(vrfSlotsFlag) {
+	if !o.devnetPruning && leaves.Full() && !slots.Full() && !flags.Changed(vrfSlotsFlag) {
 		return leaves, slots, fmt.Errorf("specify --%s explicitly for full XMSS keys with pruned VRF slots", vrfSlotsFlag)
 	}
 	if flags.Changed(vrfSlotsFlag) {
@@ -187,6 +191,9 @@ func runPQRegistration(
 		return xmss.ErrUnsupported
 	}
 
+	if err := erc8517.ValidateGeneration(opts.generation); err != nil {
+		return err
+	}
 	if err := opts.accounts.validate(); err != nil {
 		return err
 	}
@@ -200,7 +207,7 @@ func runPQRegistration(
 		return fmt.Errorf("bad role: %w", err)
 	}
 
-	seed, err := mnemonicSeed("bad mnemonic", opts.mnemonic, opts.passphrase)
+	seed, err := pqMnemonicSeed(opts.mnemonic, opts.passphrase)
 	if err != nil {
 		return err
 	}
@@ -225,7 +232,7 @@ func runPQRegistration(
 	keys := &registrationKeys{}
 
 	if opts.keysLoc != "" {
-		if keys.stored, err = keygen.OpenStored(opts.keysLoc, seed, opts.chainID, role); err != nil {
+		if keys.stored, err = keygen.OpenStored(opts.keysLoc, seed, opts.chainID, role, opts.generation); err != nil {
 			return fmt.Errorf("bad --%s: %w", keysLocFlag, err)
 		}
 
@@ -240,6 +247,14 @@ func runPQRegistration(
 		return err
 	}
 
+	if opts.devnetPruning {
+		if _, ok := keys.leaves.LogLifetime(); !ok {
+			return fmt.Errorf("--%s must cover 0 through 2^b-1 with --devnet-pruning", xmssLeavesFlag)
+		}
+		if _, ok := keys.slots.LogLifetime(); role == erc8517.RoleValidator && !ok {
+			return fmt.Errorf("--%s must cover 0 through 2^b-1 with --devnet-pruning", vrfSlotsFlag)
+		}
+	}
 	if keys.stored == nil && keys.leaves.Full() {
 		return fmt.Errorf("a key over all leaves takes more than a day to build: build the keys "+
 			"with pq-keys and load them with --%s", keysLocFlag)
@@ -275,7 +290,7 @@ func (o *pqRegistrationOptions) request(
 	ctx context.Context, seed, blsSeed []byte, role erc8517.Role, account uint64,
 	keys *registrationKeys,
 ) (*pqRegistrationOutput, error) {
-	seeds, err := erc8517.Derive(seed, o.chainID, role, account)
+	seeds, err := erc8517.Derive(seed, o.chainID, role, account, o.generation)
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +302,7 @@ func (o *pqRegistrationOptions) request(
 
 	var binding erc8519.Binding
 	if keys.stored != nil {
-		binding, err = keys.stored.RegistrationBinding(account, seeds.Account, o.chainID, role)
+		binding, err = keys.stored.RegistrationBinding(account, seeds.Account, o.chainID, role, o.devnetPruning)
 		if err != nil {
 			return nil, fmt.Errorf("registration keys of account %d: %w", account, err)
 		}

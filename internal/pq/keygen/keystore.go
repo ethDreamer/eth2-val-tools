@@ -26,7 +26,10 @@ func (cfg Config) exportKeystore(account uint64, keys, caches, states *recordFil
 	if cfg.Role == erc8517.RoleValidator {
 		binding.VRFRoot = (*vrf.Value)(record[pubkeySize:])
 	}
-	seeds, err := erc8517.Derive(cfg.Seed, cfg.ChainID, cfg.Role, account)
+	if err := setLifetimes(&binding, cfg.Leaves, cfg.VRFSlots); err != nil {
+		return err
+	}
+	seeds, err := erc8517.Derive(cfg.Seed, cfg.ChainID, cfg.Role, account, cfg.Generation)
 	if err != nil {
 		return err
 	}
@@ -35,7 +38,7 @@ func (cfg Config) exportKeystore(account uint64, keys, caches, states *recordFil
 	_, err = os.Lstat(file)
 	existing := err == nil
 	if existing {
-		if err := verifyKeystore(file, pwFile, seeds.Account, binding); err != nil {
+		if err := verifyKeystore(file, pwFile, seeds.Account, binding, cfg.AllowDevnetPruning); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -50,7 +53,7 @@ func (cfg Config) exportKeystore(account uint64, keys, caches, states *recordFil
 		if err != nil {
 			return err
 		}
-		tree, err := xmss.NewTree(seeds.XMSS, pq.FullRange)
+		tree, err := xmss.NewTree(seeds.XMSS, cfg.Leaves)
 		if err != nil {
 			return err
 		}
@@ -63,11 +66,11 @@ func (cfg Config) exportKeystore(account uint64, keys, caches, states *recordFil
 		}
 	}
 	if states != nil {
-		native, err := states.ReadAt(account, rootSize, vrf.CacheSize(pq.FullRange))
+		native, err := states.ReadAt(account, rootSize, vrf.CacheSize(cfg.VRFSlots))
 		if err != nil {
 			return err
 		}
-		cache, err := vrf.KeystoreCache(native, *binding.VRFRoot)
+		cache, err := vrf.KeystoreCache(native, *binding.VRFRoot, *seeds.VRF, cfg.VRFSlots)
 		if err != nil {
 			return err
 		}
@@ -78,7 +81,7 @@ func (cfg Config) exportKeystore(account uint64, keys, caches, states *recordFil
 	if existing {
 		return nil
 	}
-	return writeKeystore(cfg.OutDir, seeds.Account, binding, seeds.Path)
+	return writeKeystore(cfg.OutDir, seeds.Account, binding, seeds.Path, cfg.AllowDevnetPruning)
 }
 
 func keystorePaths(out string, pubkey [pubkeySize]byte) (file, password string) {
@@ -88,7 +91,7 @@ func keystorePaths(out string, pubkey [pubkeySize]byte) (file, password string) 
 
 // verifyKeystore ties the authenticated fields to the independently derived account
 // and to the exact key record that registration or a resumed export will use.
-func verifyKeystore(file, passwordFile string, seed [32]byte, binding erc8519.Binding) error {
+func verifyKeystore(file, passwordFile string, seed [32]byte, binding erc8519.Binding, allowDevnetPruning bool) error {
 	//nolint:gosec // Paths are constructed from the chosen directory and the hex public key.
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -99,9 +102,12 @@ func verifyKeystore(file, passwordFile string, seed [32]byte, binding erc8519.Bi
 	if err != nil {
 		return err
 	}
-	opened, err := erc8519.Open(data, password, binding.ChainID, binding.Role)
+	opened, err := erc8519.Open(data, password, binding.ChainID, binding.Role, allowDevnetPruning)
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)
+	}
+	if opened.XMSSLogLifetime != binding.XMSSLogLifetime || opened.VRFLogLifetime != binding.VRFLogLifetime {
+		return errors.New("keystore log lifetimes do not match the key ranges")
 	}
 	if opened.AccountSeed != seed {
 		return errors.New("keystore seed does not match the mnemonic account")
@@ -115,11 +121,11 @@ func verifyKeystore(file, passwordFile string, seed [32]byte, binding erc8519.Bi
 	return nil
 }
 
-func writeKeystore(out string, seed [32]byte, binding erc8519.Binding, path string) error {
+func writeKeystore(out string, seed [32]byte, binding erc8519.Binding, path string, allowDevnetPruning bool) error {
 	file, pwFile := keystorePaths(out, binding.Pubkey)
 	dir := filepath.Dir(file)
 	if _, err := os.Lstat(file); err == nil {
-		return verifyKeystore(file, pwFile, seed, binding)
+		return verifyKeystore(file, pwFile, seed, binding, allowDevnetPruning)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -157,7 +163,7 @@ func writeKeystore(out string, seed [32]byte, binding erc8519.Binding, path stri
 		return err
 	}
 	if err := publishFile(file, data, 0o644, false); errors.Is(err, os.ErrExist) {
-		return verifyKeystore(file, pwFile, seed, binding)
+		return verifyKeystore(file, pwFile, seed, binding, allowDevnetPruning)
 	} else if err != nil {
 		return err
 	}
@@ -182,4 +188,17 @@ func publishFile(path string, data []byte, mode os.FileMode, replace bool) error
 		return os.Rename(temp, path)
 	}
 	return os.Link(temp, path)
+}
+
+func setLifetimes(binding *erc8519.Binding, leaves, slots pq.Range) error {
+	var ok bool
+	if binding.XMSSLogLifetime, ok = leaves.LogLifetime(); !ok {
+		return fmt.Errorf("invalid ERC-8519 XMSS range %s", leaves)
+	}
+	if binding.Role == erc8517.RoleValidator {
+		if binding.VRFLogLifetime, ok = slots.LogLifetime(); !ok {
+			return fmt.Errorf("invalid ERC-8519 VRF range %s", slots)
+		}
+	}
+	return nil
 }

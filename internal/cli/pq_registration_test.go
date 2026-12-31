@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -76,7 +77,7 @@ func TestPQRegistrationCommand(t *testing.T) {
 
 	for account, entry := range entries {
 		assert.EqualValues(t, account, entry.Account)
-		assert.Equal(t, erc8517.AccountPath(testChainID, erc8517.RoleValidator, uint64(account)), entry.Path)
+		assert.Equal(t, erc8517.AccountPath(testChainID, erc8517.RoleValidator, uint64(account), 0), entry.Path)
 
 		blsKey, err := blskey.DeriveSigning(seed, uint64(account))
 		require.NoError(t, err)
@@ -174,7 +175,7 @@ func TestPQRegistrationCommand(t *testing.T) {
 
 		entry := list[0]
 		assert.EqualValues(t, 3, entry.Account)
-		assert.Equal(t, erc8517.AccountPath(testChainID, erc8517.RoleBuilder, 3), entry.Path)
+		assert.Equal(t, erc8517.AccountPath(testChainID, erc8517.RoleBuilder, 3, 0), entry.Path)
 		assert.Empty(t, entry.VRFData)
 		assert.Nil(t, entry.SweepThreshold)
 		assert.Equal(t, entry.XMSSPubkey, entry.PQData)
@@ -419,7 +420,7 @@ func TestPQRegistrationCommandErrors(t *testing.T) {
 				"pq-registration", "--mnemonic", testMnemonic, "--chain-id", "0",
 				"--xmss-leaves", testXMSSLeaves, "--vrf-slots", testVRFSlots, "--source-max", "1",
 			},
-			stderr: `failed to derive account seed for path "m/5326/3600/0/0/0": ` +
+			stderr: `failed to derive account seed for path "m/5326/3600/0/0/0/0": ` +
 				"chain ID 0 out of range [1, 2147483648)",
 		},
 	}
@@ -452,11 +453,53 @@ func TestPQRegistrationFlags(t *testing.T) {
 
 	for _, name := range []string{
 		"mnemonic", "passphrase", "bls-mnemonic", "chain-id", "role", "source-min", "source-max",
-		"xmss-leaves", "vrf-slots", "keys-loc", "sweep-threshold", "max-parallel", "as-json-list",
+		"xmss-leaves", "vrf-slots", "keys-loc", "sweep-threshold", "max-parallel", "as-json-list", "generation", "devnet-pruning",
 	} {
 		assert.Contains(t, flags, name)
 	}
 
-	assert.Len(t, flags, 13)
+	assert.Len(t, flags, 15)
 	assert.Equal(t, "validator", flags["role"].def)
+}
+
+func TestPQRegistrationGenerations(t *testing.T) {
+	requireLeanXMSS(t)
+	out := t.TempDir()
+	var first pqRegistrationOutput
+	for _, gen := range []string{"0", "1"} {
+		args := []string{"--devnet-pruning", "--generation", gen, "--source-max", "1", "--vrf-slots", "0:7"}
+		_, stderr, code := runCLI(t.Context(), pqKeysArgs(out, append(args, "--gpu", "off")...)...)
+		require.Equal(t, 0, code, stderr)
+		stdout, stderr, code := runCLI(t.Context(), pqRegistrationArgs(append(args, "--keys-loc", out)...)...)
+		require.Equal(t, 0, code, stderr)
+		entries := parseRegistrations(t, stdout)
+		require.Len(t, entries, 1)
+		got := entries[0]
+		require.True(t, strings.HasSuffix(got.Path, "/0/"+gen))
+		if gen == "0" {
+			first = got
+		} else {
+			assert.Equal(t, first.BLSPubkey, got.BLSPubkey)
+			assert.NotEqual(t, first.XMSSPubkey, got.XMSSPubkey)
+			assert.NotEqual(t, first.VRFData, got.VRFData)
+		}
+	}
+	args := pqRegistrationArgs("--keys-loc", out, "--vrf-slots", "0:7", "--source-max", "1")
+	stdout, stderr, code := runCLI(t.Context(), args...)
+	require.NotZero(t, code)
+	assert.Empty(t, stdout)
+	assert.Contains(t, stderr, "--devnet-pruning")
+	stdout, stderr, code = runCLI(t.Context(), append(args, "--devnet-pruning")...)
+	require.Equal(t, 0, code, stderr)
+	require.Equal(t, first, parseRegistrations(t, stdout)[0])
+
+	// Losing a previously generated keystore must not enable native-only registration.
+	ks := filepath.Join(out, "keys", first.XMSSPubkey, "voting-keystore.json")
+	require.NoError(t, os.Remove(ks))
+	for _, flag := range []string{"--devnet-pruning=false", "--devnet-pruning=true"} {
+		stdout, stderr, code = runCLI(t.Context(), append(args, flag)...)
+		require.NotZero(t, code)
+		assert.Empty(t, stdout)
+		assert.Contains(t, stderr, "voting-keystore.json")
+	}
 }

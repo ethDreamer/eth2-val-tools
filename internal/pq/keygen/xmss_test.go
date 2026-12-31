@@ -142,7 +142,7 @@ func TestXMSSStage(t *testing.T) {
 
 	t.Run("tree caches", func(t *testing.T) {
 		for account := range uint64(2) {
-			seeds, err := erc8517.Derive(seed, 1, erc8517.RoleValidator, account)
+			seeds, err := erc8517.Derive(seed, 1, erc8517.RoleValidator, account, 0)
 			require.NoError(t, err)
 
 			pubkey := [pubkeySize]byte(keys[account*KeyRecordSize:])
@@ -152,7 +152,7 @@ func TestXMSSStage(t *testing.T) {
 		}
 
 		assert.Equal(t, testXMSSSeed, func() string {
-			seeds, err := erc8517.Derive(seed, 1, erc8517.RoleValidator, 0)
+			seeds, err := erc8517.Derive(seed, 1, erc8517.RoleValidator, 0, 0)
 			require.NoError(t, err)
 
 			return hex.EncodeToString(seeds.XMSS[:])
@@ -223,7 +223,7 @@ func TestXMSSStage(t *testing.T) {
 		assert.NotEqual(t, keys[:40], otherKeys[:40])
 		assert.NotEqual(t, keys[80:120], otherKeys[80:120])
 
-		seeds, err := erc8517.Derive(seed, 1, erc8517.RoleValidator, 1)
+		seeds, err := erc8517.Derive(seed, 1, erc8517.RoleValidator, 1, 0)
 		require.NoError(t, err)
 		require.NoError(t, xmss.VerifyCache(
 			seeds.XMSS, [pubkeySize]byte(otherKeys[80:120]), otherCaches[8+2*20:]))
@@ -323,7 +323,7 @@ func TestXMSSStageResume(t *testing.T) {
 		require.Len(t, caches, 3*testCacheSize)
 
 		for account := range uint64(3) {
-			seeds, err := erc8517.Derive(testSeed(), 1, erc8517.RoleValidator, account)
+			seeds, err := erc8517.Derive(testSeed(), 1, erc8517.RoleValidator, account, 0)
 			require.NoError(t, err)
 			require.NoError(t, xmss.VerifyCache(seeds.XMSS,
 				[pubkeySize]byte(keys[account*KeyRecordSize:]),
@@ -476,7 +476,7 @@ func TestXMSSStageBuildersResume(t *testing.T) {
 	// range and are hashed in no time.
 	leaves := pq.Range{First: 1020, Last: 2050}
 
-	seeds, err := erc8517.Derive(testSeed(), 1, erc8517.RoleValidator, 0)
+	seeds, err := erc8517.Derive(testSeed(), 1, erc8517.RoleValidator, 0, 0)
 	require.NoError(t, err)
 
 	want, err := xmss.ComputeKey(context.Background(), seeds.XMSS, leaves)

@@ -90,10 +90,12 @@ type Keystore struct {
 	// Description is free text; New sets it to "0x" followed by the public key.
 	Description string `json:"description"`
 	// Scheme is the signature scheme of the key, see Scheme.
-	Scheme  string       `json:"scheme"`
-	ChainID uint64       `json:"chain_id"`
-	Role    erc8517.Role `json:"role"`
-	VRFRoot string       `json:"vrf_root,omitempty"`
+	Scheme          string       `json:"scheme"`
+	ChainID         uint64       `json:"chain_id"`
+	Role            erc8517.Role `json:"role"`
+	VRFRoot         string       `json:"vrf_root,omitempty"`
+	XMSSLogLifetime *uint8       `json:"xmss_log_lifetime,omitempty"`
+	VRFLogLifetime  *uint8       `json:"vrf_log_lifetime,omitempty"`
 	// Pubkey is the leanXMSS public key as hex without the 0x prefix.
 	Pubkey string `json:"pubkey"`
 	// Path is the ERC-8517 derivation path of the account seed.
@@ -225,15 +227,20 @@ func aes256CTR(key, iv, in []byte) ([]byte, error) {
 
 // Binding is the public material authenticated by a keystore. Builders omit VRFRoot.
 type Binding struct {
-	ChainID uint64
-	Role    erc8517.Role
-	Pubkey  [xmss.PublicKeySize]byte
-	VRFRoot *vrf.Value
+	ChainID         uint64
+	Role            erc8517.Role
+	Pubkey          [xmss.PublicKeySize]byte
+	VRFRoot         *vrf.Value
+	XMSSLogLifetime uint8
+	VRFLogLifetime  uint8 // zero for builders, which omit the VRF lifetime
 }
 
 func (b Binding) validate() error {
 	if b.ChainID == 0 || b.ChainID >= 1<<31 {
 		return fmt.Errorf("invalid chain ID %d", b.ChainID)
+	}
+	if b.XMSSLogLifetime > 32 || b.VRFLogLifetime > 32 {
+		return errors.New("invalid log lifetime")
 	}
 	switch b.Role {
 	case erc8517.RoleValidator:
@@ -241,6 +248,9 @@ func (b Binding) validate() error {
 			return errors.New("missing validator VRF root")
 		}
 	case erc8517.RoleBuilder:
+		if b.VRFLogLifetime != 0 {
+			return errors.New("unexpected builder VRF lifetime")
+		}
 		if b.VRFRoot != nil {
 			return errors.New("unexpected builder VRF root")
 		}
@@ -255,12 +265,16 @@ func (b Binding) checkPath(path string) error {
 		return nil
 	}
 	parts := strings.Split(path, "/")
-	if len(parts) != 6 || parts[0] != "m" || parts[1] != "5326" || parts[2] != "3600" {
+	if len(parts) != 7 || parts[0] != "m" || parts[1] != "5326" || parts[2] != "3600" {
 		return errors.New("invalid ERC-8517 account path")
 	}
 	chain, errChain := strconv.ParseUint(parts[3], 10, 31)
 	role, errRole := strconv.ParseUint(parts[4], 10, 31)
 	_, errIndex := strconv.ParseUint(parts[5], 10, 31)
+	_, errGeneration := strconv.ParseUint(parts[6], 10, 31)
+	if errGeneration != nil {
+		return errors.New("invalid generation in path")
+	}
 	if errChain != nil || errRole != nil || errIndex != nil || chain != b.ChainID || role != uint64(b.Role) {
 		return errors.New("invalid account index or conflicting network or role in path")
 	}
@@ -272,7 +286,7 @@ func (b Binding) checkParameter(accountSeed [32]byte) error {
 	if err != nil {
 		return err
 	}
-	tree, err := xmss.NewTree(seed, pq.FullRange)
+	tree, err := xmss.NewTree(seed, pq.Range{Last: uint32((uint64(1) << b.XMSSLogLifetime) - 1)})
 	if err != nil {
 		return err
 	}
@@ -291,10 +305,13 @@ func (b Binding) checksum(dk, iv, cipherMessage []byte) string {
 	if b.VRFRoot != nil {
 		h.Write(b.VRFRoot[:])
 	}
-	var context [8]byte
-	binary.BigEndian.PutUint32(context[:4], uint32(b.ChainID))
-	binary.BigEndian.PutUint32(context[4:], uint32(b.Role))
-	h.Write(context[:])
+	context := binary.BigEndian.AppendUint32(nil, uint32(b.ChainID))
+	context = binary.BigEndian.AppendUint32(context, uint32(b.Role))
+	context = binary.BigEndian.AppendUint32(context, uint32(b.XMSSLogLifetime))
+	if b.Role == erc8517.RoleValidator {
+		context = binary.BigEndian.AppendUint32(context, uint32(b.VRFLogLifetime))
+	}
+	h.Write(context)
 	return hex.EncodeToString(h.Sum(nil))
 }
 
@@ -332,7 +349,7 @@ func Encrypt(
 	if binding.VRFRoot != nil {
 		root = hex.EncodeToString(binding.VRFRoot[:])
 	}
-	return &Keystore{
+	ks := &Keystore{
 		Crypto: Crypto{
 			KDF: kdf,
 			Checksum: Module{
@@ -355,7 +372,14 @@ func Encrypt(
 		Path:        path,
 		UUID:        id.String(),
 		Version:     Version,
-	}, nil
+	}
+	if binding.XMSSLogLifetime != 32 {
+		ks.XMSSLogLifetime = &binding.XMSSLogLifetime
+	}
+	if binding.Role == erc8517.RoleValidator && binding.VRFLogLifetime != 32 {
+		ks.VRFLogLifetime = &binding.VRFLogLifetime
+	}
+	return ks, nil
 }
 
 // New encrypts an account seed with a random salt, a random IV and a random UUID, using
@@ -384,15 +408,64 @@ func New(
 		"0x"+hex.EncodeToString(binding.Pubkey[:]))
 }
 
-// Open verifies the password, expected chain and role, path and full-tree public
+// parseLogLifetime compares the exact JSON number with the integers 0..32.
+// A float64 would round 31.9999999999999999 to the default lifetime.
+func parseLogLifetime(raw json.RawMessage) (uint8, error) {
+	if raw == nil {
+		return 32, nil
+	}
+	invalid := errors.New("expected an integer from 0 through 32")
+	number := string(raw)
+	if len(number) == 0 || (number[0] != '-' && (number[0] < '0' || number[0] > '9')) {
+		return 0, invalid
+	}
+	mantissa, exp, hasExp := strings.Cut(strings.ToLower(number), "e")
+	whole, fraction, _ := strings.Cut(strings.TrimPrefix(mantissa, "-"), ".")
+	digits := strings.TrimLeft(whole+fraction, "0")
+	// Zero is valid with either sign and any exponent.
+	if digits == "" {
+		return 0, nil
+	}
+	significant := strings.TrimRight(digits, "0")
+	if mantissa[0] == '-' || len(significant) > 2 {
+		return 0, invalid
+	}
+	var exponent int64
+	if hasExp {
+		var err error
+		exponent, err = strconv.ParseInt(exp, 10, 64)
+		if err != nil {
+			return 0, invalid
+		}
+	}
+	// Account for the decimal point and the zeros already removed. At most
+	// one more zero can fit in a nonzero integer below 33.
+	unitExponent := int64(len(fraction) - (len(digits) - len(significant)))
+	value, _ := strconv.Atoi(significant)
+	switch exponent {
+	case unitExponent:
+	case unitExponent + 1:
+		value *= 10
+	default:
+		return 0, invalid
+	}
+	if value > 32 {
+		return 0, invalid
+	}
+	return uint8(value), nil
+}
+
+// Open verifies the password, expected chain and role, path, effective lifetimes and seed-derived public
 // parameter before returning the seed and the authenticated registration fields.
-func Open(data, password []byte, chainID uint64, role erc8517.Role) (Opened, error) {
+func Open(data, password []byte, chainID uint64, role erc8517.Role, allowDevnetPruning bool) (Opened, error) {
 	// Distinguish missing or null required fields from valid zero/empty values.
 	var wire struct {
 		Keystore
-		Role *erc8517.Role   `json:"role"`
-		Path *string         `json:"path"`
-		Root json.RawMessage `json:"vrf_root"`
+		Role         *erc8517.Role   `json:"role"`
+		Path         *string         `json:"path"`
+		Root         json.RawMessage `json:"vrf_root"`
+		XMSSLifetime json.RawMessage `json:"xmss_log_lifetime"`
+		VRFLifetime  json.RawMessage `json:"vrf_log_lifetime"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return Opened{}, fmt.Errorf("failed to decode the keystore: %w", err)
@@ -436,6 +509,18 @@ func Open(data, password []byte, chainID uint64, role erc8517.Role) (Opened, err
 		}
 		binding.VRFRoot = (*vrf.Value)(root)
 	}
+	binding.XMSSLogLifetime, err = parseLogLifetime(wire.XMSSLifetime)
+	if err != nil {
+		return Opened{}, fmt.Errorf("xmss_log_lifetime: %w", err)
+	}
+	if binding.Role == erc8517.RoleValidator {
+		binding.VRFLogLifetime, err = parseLogLifetime(wire.VRFLifetime)
+		if err != nil {
+			return Opened{}, fmt.Errorf("vrf_log_lifetime: %w", err)
+		}
+	} else if wire.VRFLifetime != nil {
+		return Opened{}, errors.New("unexpected builder VRF lifetime")
+	}
 	if err := binding.validate(); err != nil {
 		return Opened{}, err
 	}
@@ -461,6 +546,9 @@ func Open(data, password []byte, chainID uint64, role erc8517.Role) (Opened, err
 	}
 	if err := binding.checkPath(*wire.Path); err != nil {
 		return Opened{}, err
+	}
+	if !allowDevnetPruning && (binding.XMSSLogLifetime != 32 || (role == erc8517.RoleValidator && binding.VRFLogLifetime != 32)) {
+		return Opened{}, errors.New("pruned ERC-8519 keys require --devnet-pruning")
 	}
 	secret, err := aes256CTR(dk[:cipherKeyBytes], iv, cipherMessage)
 	if err != nil {

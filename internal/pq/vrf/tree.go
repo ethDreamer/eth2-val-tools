@@ -11,8 +11,8 @@
 //	node             SHAKE256_40(left | right)
 //	surrogate        SHAKE256_40("VRF_SURROGATE" | seed | j | h)
 //
-// A key is built over a range of slots. The key of the full range is the one of the
-// specification. In a key pruned to a smaller range, the node at height h and index j
+// A key is built over a range of slots. The full range is the default ERC-8519
+// lifetime. In a key pruned to a smaller range, the node at height h and index j
 // that has no slot of the range below it is a surrogate, so the root depends on the
 // range.
 //
@@ -368,26 +368,15 @@ func (t *tree) key(layer []Value) Key {
 	return Key{Root: level[0], Cache: cache}
 }
 
-// KeystoreCache converts the full leanVM cache to ERC-8519 level 16. Check the
-// cached nodes against the root before exporting them, using cache as scratch.
-func KeystoreCache(cache []byte, root Value) ([]byte, error) {
-	if len(cache) != CacheSize(pq.FullRange) || binary.LittleEndian.Uint32(cache[:4]) != 0 ||
-		binary.LittleEndian.Uint32(cache[4:8]) != pq.FullRange.Last {
-		return nil, fmt.Errorf("expected a full-range VRF cache")
+// KeystoreCache verifies the native cache and exports its public layer with the
+// ERC-8519 version, level and both authenticated range endpoints.
+func KeystoreCache(cache []byte, root Value, seed [32]byte, slots pq.Range) ([]byte, error) {
+	if _, ok := slots.LogLifetime(); !ok || len(cache) != CacheSize(slots) ||
+		binary.LittleEndian.Uint32(cache[:4]) != 0 || binary.LittleEndian.Uint32(cache[4:8]) != slots.Last {
+		return nil, fmt.Errorf("VRF cache range or length differs from the keystore")
 	}
-	nodes := cache[cacheHeaderSize:]
-	out := append([]byte{1, byte(LayerHeight(pq.FullRange))}, nodes...)
-	for len(nodes) > ValueSize {
-		count := len(nodes) / (2 * ValueSize)
-		for i := range count {
-			pair := nodes[2*i*ValueSize:]
-			v := HashPair(Value(pair[:ValueSize]), Value(pair[ValueSize:2*ValueSize]))
-			copy(nodes[i*ValueSize:], v[:])
-		}
-		nodes = nodes[:count*ValueSize]
+	if err := verifyKeystoreCache(cache, root, seed, slots); err != nil {
+		return nil, err
 	}
-	if Value(nodes) != root {
-		return nil, fmt.Errorf("VRF cache root does not match the keystore")
-	}
-	return out, nil
+	return append([]byte{1, byte(LayerHeight(slots))}, cache...), nil
 }

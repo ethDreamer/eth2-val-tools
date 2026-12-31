@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,15 +20,15 @@ import (
 const (
 	testSalt   = "d4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3"
 	testIV     = "264daa3f303d7259501c93d997d84fe6"
-	testSecret = "78897286a417216b2c8fed7023496767bff03e25ce194c3c8123ab1a93feaed1"
-	testPubkey = "a981d7cfc5f9ca875237a6beb0db78ecc00eb892783b39ff49d3bd750b317fb11a4c1b5d14cf2666"
-	testRoot   = "e22c4092384937850e5376b7976d1455e58a0cd8d7c11f6cdd175c6576fc4149cb2332a32d9582eb"
-	testPath   = "m/5326/3600/1/0/0"
+	testSecret = "ee1d40066f53bd0d20a88ab57c1280de92664310e9d761cbbdaeca74a4f423ee"
+	testPubkey = "a0269a5e0a6e89aa7d01e5b71fa2d2b1796734a007d57ef201f937965ddd48441e9ab761923d6b4f"
+	testRoot   = "52ab4f181f3a989d155dbe786814ad2be2f74e5321ce908cc2ab1c5df996f3f2dc01c333f8dffd3f"
+	testPath   = "m/5326/3600/1/0/0/0"
 )
 
 func testBinding(t *testing.T) Binding {
 	t.Helper()
-	return Binding{
+	return Binding{XMSSLogLifetime: 32, VRFLogLifetime: 32,
 		ChainID: 1,
 		Role:    erc8517.RoleValidator,
 		Pubkey:  [xmss.PublicKeySize]byte(mustHex(t, testPubkey)),
@@ -56,20 +57,31 @@ func fastKDF(t *testing.T) Module {
 
 func TestKeystoreVectors(t *testing.T) {
 	// Public test vectors from https://eips.ethereum.org/EIPS/eip-8519#test-cases
-	for _, name := range []string{"scrypt", "pbkdf2", "builder"} {
-		t.Run(name, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("testdata", name+".json"))
+	for _, tc := range []struct {
+		name   string
+		chain  uint64
+		role   erc8517.Role
+		seed   string
+		pruned bool
+	}{
+		{"pbkdf2", 1, erc8517.RoleValidator, testSecret, false},
+		{"scrypt", 1, erc8517.RoleValidator, testSecret, false},
+		{"builder", 1, erc8517.RoleBuilder, "470b58a1f4c83393bb23a1624580572e97498ee71db90638020242ba5e32dfb8", false},
+		{"pruned-validator", 12345, erc8517.RoleValidator, strings.Repeat("11", 32), true},
+		{"pruned-builder", 12345, erc8517.RoleBuilder, strings.Repeat("22", 32), true},
+		{"singleton-vrf", 12345, erc8517.RoleValidator, testSecret, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("testdata", tc.name+".json"))
 			require.NoError(t, err)
 			password := []byte("𝔱𝔢𝔰𝔱𝔭𝔞𝔰𝔰𝔴𝔬𝔯𝔡🔑")
-			role := erc8517.RoleValidator
-			secret := testSecret
-			if name == "builder" {
-				role = erc8517.RoleBuilder
-				secret = "c7e588290de2bacb01c12a2fdab2e5cb7d92d3eaa0ca7dd4964cc5dadc0004c6"
+			if tc.pruned {
+				_, err := Open(data, password, tc.chain, tc.role, false)
+				require.ErrorContains(t, err, "--devnet-pruning")
 			}
-			got, err := Open(data, password, 1, role)
+			got, err := Open(data, password, tc.chain, tc.role, tc.pruned)
 			require.NoError(t, err)
-			assert.Equal(t, [32]byte(mustHex(t, secret)), got.AccountSeed)
+			assert.Equal(t, [32]byte(mustHex(t, tc.seed)), got.AccountSeed)
 			var vector Keystore
 			require.NoError(t, json.Unmarshal(data, &vector))
 			iv := mustHex(t, vector.Crypto.Cipher.Params["iv"].(string))
@@ -97,7 +109,7 @@ func TestPBKDF2(t *testing.T) {
 func TestNew(t *testing.T) {
 	secret := [32]byte(mustHex(t, testSecret))
 	binding := testBinding(t)
-	path := erc8517.AccountPath(1, erc8517.RoleValidator, 0)
+	path := erc8517.AccountPath(1, erc8517.RoleValidator, 0, 0)
 
 	ks, err := New(secret, "password", binding, path)
 	require.NoError(t, err)
@@ -131,7 +143,7 @@ func TestNew(t *testing.T) {
 	data, err := json.Marshal(ks)
 	require.NoError(t, err)
 
-	got, err := Open(data, []byte("password"), 1, erc8517.RoleValidator)
+	got, err := Open(data, []byte("password"), 1, erc8517.RoleValidator, false)
 	require.NoError(t, err)
 	assert.Equal(t, secret, got.AccountSeed)
 }
@@ -363,14 +375,14 @@ func TestOpenRejects(t *testing.T) {
 			data, err := json.Marshal(ks)
 			require.NoError(t, err)
 
-			got, err := Open(data, []byte("password"), 1, erc8517.RoleValidator)
+			got, err := Open(data, []byte("password"), 1, erc8517.RoleValidator, false)
 			require.EqualError(t, err, tt.wantErr)
 			assert.Equal(t, Opened{}, got)
 		})
 	}
 
 	t.Run("not json", func(t *testing.T) {
-		_, err := Open([]byte("{"), []byte("password"), 1, erc8517.RoleValidator)
+		_, err := Open([]byte("{"), []byte("password"), 1, erc8517.RoleValidator, false)
 		require.ErrorContains(t, err, "failed to decode the keystore: ")
 	})
 }
@@ -398,9 +410,11 @@ func TestChecksumAndContext(t *testing.T) {
 		{"changed role", func(ks *Keystore) { ks.Path, ks.Role, ks.VRFRoot = "", 1, "" }, 1, 1, ErrInvalidPassword.Error()},
 		{"wrong network", func(*Keystore) {}, 2, 0, "unexpected network or role"},
 		{"wrong role", func(*Keystore) {}, 1, 1, "unexpected network or role"},
-		{"path network", func(ks *Keystore) { ks.Path = "m/5326/3600/2/0/0" }, 1, 0, "conflicting network or role"},
-		{"path role", func(ks *Keystore) { ks.Path = "m/5326/3600/1/1/0" }, 1, 0, "conflicting network or role"},
-		{"path index", func(ks *Keystore) { ks.Path = "m/5326/3600/1/0/2147483648" }, 1, 0, "invalid account index"},
+		{"path network", func(ks *Keystore) { ks.Path = "m/5326/3600/2/0/0/0" }, 1, 0, "conflicting network or role"},
+		{"path role", func(ks *Keystore) { ks.Path = "m/5326/3600/1/1/0/0" }, 1, 0, "conflicting network or role"},
+		{"path index", func(ks *Keystore) { ks.Path = "m/5326/3600/1/0/2147483648/0" }, 1, 0, "invalid account index"},
+		{"missing generation", func(ks *Keystore) { ks.Path = "m/5326/3600/1/0/0" }, 1, 0, "invalid ERC-8517 account path"},
+		{"out-of-range generation", func(ks *Keystore) { ks.Path = "m/5326/3600/1/0/0/2147483648" }, 1, 0, "invalid generation"},
 		{"path prefix", func(ks *Keystore) { ks.Path = "m/12381/3600/1/0/0" }, 1, 0, "invalid ERC-8517 account path"},
 		{"missing validator root", func(ks *Keystore) { ks.VRFRoot = "" }, 1, 0, "missing validator VRF root"},
 		{"unknown role", func(ks *Keystore) { ks.Role = 2 }, 1, 0, "unsupported role"},
@@ -422,7 +436,7 @@ func TestChecksumAndContext(t *testing.T) {
 			tc.change(&changed)
 			data, err := json.Marshal(changed)
 			require.NoError(t, err)
-			got, err := Open(data, normalized, tc.chain, tc.role)
+			got, err := Open(data, normalized, tc.chain, tc.role, false)
 			if tc.want == "" {
 				require.NoError(t, err)
 				assert.Equal(t, seed, got.AccountSeed)
@@ -452,8 +466,73 @@ func TestRequiredFields(t *testing.T) {
 			if name == "builder" {
 				role = erc8517.RoleBuilder
 			}
-			_, err = Open(changed, []byte("testpassword🔑"), 1, role)
+			_, err = Open(changed, []byte("testpassword🔑"), 1, role, false)
 			require.Error(t, err, "%s %s", name, field)
 		}
 	}
+}
+
+func TestLifetimeFields(t *testing.T) {
+	password := []byte("testpassword🔑")
+	for _, tc := range []struct {
+		vector, field, number, wantError string
+	}{
+		{"pbkdf2", "xmss_log_lifetime", "3.2e1", ""},
+		{"pbkdf2", "vrf_log_lifetime", "32.0", ""},
+		{"singleton-vrf", "xmss_log_lifetime", "32", ""},
+		{"singleton-vrf", "vrf_log_lifetime", "-0.0", ""},
+		{"pruned-validator", "xmss_log_lifetime", "", ErrInvalidPassword.Error()},
+		{"pruned-validator", "vrf_log_lifetime", "4", ErrInvalidPassword.Error()},
+		{"builder", "vrf_log_lifetime", "null", "unexpected builder VRF lifetime"},
+		{"builder", "vrf_log_lifetime", "32", "unexpected builder VRF lifetime"},
+		{"pbkdf2", "xmss_log_lifetime", "31.99999999999999999999", "expected an integer"},
+		{"pbkdf2", "vrf_log_lifetime", "-1", "expected an integer"},
+		{"pbkdf2", "xmss_log_lifetime", "33", "expected an integer"},
+		{"pbkdf2", "vrf_log_lifetime", "null", "expected an integer"},
+		{"pbkdf2", "xmss_log_lifetime", "true", "expected an integer"},
+		{"pbkdf2", "xmss_log_lifetime", `"32"`, "expected an integer"},
+	} {
+		t.Run(tc.vector+"/"+tc.field+"/"+tc.number, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("testdata", tc.vector+".json"))
+			require.NoError(t, err)
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(data, &fields))
+			if tc.number == "" {
+				delete(fields, tc.field)
+			} else {
+				fields[tc.field] = json.RawMessage(tc.number)
+			}
+			data, err = json.Marshal(fields)
+			require.NoError(t, err)
+			var chain uint64
+			var role erc8517.Role
+			require.NoError(t, json.Unmarshal(fields["chain_id"], &chain))
+			require.NoError(t, json.Unmarshal(fields["role"], &role))
+			_, err = Open(data, password, chain, role, true)
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestAuthenticatedLifetimeMustMatchParameter(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "pruned-validator.json"))
+	require.NoError(t, err)
+	password := []byte("testpassword🔑")
+	opened, err := Open(data, password, 12345, erc8517.RoleValidator, true)
+	require.NoError(t, err)
+	var ks Keystore
+	require.NoError(t, json.Unmarshal(data, &ks))
+	opened.XMSSLogLifetime++
+	ks.XMSSLogLifetime = &opened.XMSSLogLifetime
+	dk, err := decryptionKey(password, &ks.Crypto.KDF)
+	require.NoError(t, err)
+	ks.Crypto.Checksum.Message = opened.checksum(dk, mustHex(t, ks.Crypto.Cipher.Params["iv"].(string)), mustHex(t, ks.Crypto.Cipher.Message))
+	data, err = json.Marshal(ks)
+	require.NoError(t, err)
+	_, err = Open(data, password, 12345, erc8517.RoleValidator, true)
+	require.ErrorContains(t, err, "public parameter does not match the seed")
 }

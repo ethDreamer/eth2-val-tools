@@ -91,7 +91,7 @@ func (r vrfStageRun) files(t *testing.T) (keys, states []byte) {
 func accountKey(t *testing.T, account uint64, slots pq.Range) vrf.Key {
 	t.Helper()
 
-	seeds, err := erc8517.Derive(testSeed(), 1, erc8517.RoleValidator, account)
+	seeds, err := erc8517.Derive(testSeed(), 1, erc8517.RoleValidator, account, 0)
 	require.NoError(t, err)
 	require.NotNil(t, seeds.VRF)
 

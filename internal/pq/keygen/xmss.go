@@ -127,7 +127,7 @@ func (s *xmssStage) runBuilders(ctx context.Context) error {
 // generateOn makes sure the key of one account is stored, hashing it on builder when
 // it is not.
 func (s *xmssStage) generateOn(ctx context.Context, builder xmss.Builder, account uint64) error {
-	accountSeed, err := erc8517.AccountSeed(s.cfg.Seed, s.cfg.ChainID, s.cfg.Role, account)
+	accountSeed, err := erc8517.AccountSeed(s.cfg.Seed, s.cfg.ChainID, s.cfg.Role, account, s.cfg.Generation)
 	if err != nil {
 		return err
 	}
@@ -426,7 +426,7 @@ func isZero(data []byte) bool {
 // generate makes sure the key of one account is stored, building it when it is not,
 // and writes its keystore.
 func (s *xmssStage) generate(ctx context.Context, account uint64) error {
-	accountSeed, err := erc8517.AccountSeed(s.cfg.Seed, s.cfg.ChainID, s.cfg.Role, account)
+	accountSeed, err := erc8517.AccountSeed(s.cfg.Seed, s.cfg.ChainID, s.cfg.Role, account, s.cfg.Generation)
 	if err != nil {
 		return err
 	}

@@ -2,7 +2,7 @@ package keygen
 
 import (
 	"encoding/base64"
-	"encoding/binary"
+
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -45,9 +45,9 @@ func mustPubkey(t *testing.T, s string) [pubkeySize]byte {
 
 func TestWriteKeystore(t *testing.T) {
 	accountSeed := mustHex32(t, testAccountSeed)
-	const fullKey = "a981d7cfc5f9ca875237a6beb0db78ecc00eb892783b39ff49d3bd750b317fb11a4c1b5d14cf2666"
+	const fullKey = "a0269a5e0a6e89aa7d01e5b71fa2d2b1796734a007d57ef201f937965ddd48441e9ab761923d6b4f"
 	pubkey := mustPubkey(t, fullKey)
-	binding := erc8519.Binding{ChainID: 1, Role: erc8517.RoleValidator, Pubkey: pubkey, VRFRoot: new(vrf.Value)}
+	binding := erc8519.Binding{XMSSLogLifetime: 32, VRFLogLifetime: 32, ChainID: 1, Role: erc8517.RoleValidator, Pubkey: pubkey, VRFRoot: new(vrf.Value)}
 	pubHex := "0x" + fullKey
 
 	t.Run("writes the password and the keystore", func(t *testing.T) {
@@ -55,7 +55,7 @@ func TestWriteKeystore(t *testing.T) {
 		keystorePath := filepath.Join(out, "keys", pubHex, "voting-keystore.json")
 		secretPath := filepath.Join(out, "secrets", pubHex)
 
-		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath))
+		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath, false))
 
 		keystoreJSON := readFile(t, keystorePath)
 		password := readFile(t, secretPath)
@@ -66,11 +66,11 @@ func TestWriteKeystore(t *testing.T) {
 		assert.Len(t, entropy, 32)
 		assert.NotEqual(t, make([]byte, 32), entropy)
 
-		decrypted, err := erc8519.Open(keystoreJSON, password, 1, erc8517.RoleValidator)
+		decrypted, err := erc8519.Open(keystoreJSON, password, 1, erc8517.RoleValidator, false)
 		require.NoError(t, err)
 		assert.Equal(t, accountSeed, decrypted.AccountSeed)
 
-		_, err = erc8519.Open(keystoreJSON, append([]byte("x"), password...), 1, erc8517.RoleValidator)
+		_, err = erc8519.Open(keystoreJSON, append([]byte("x"), password...), 1, erc8517.RoleValidator, false)
 		require.ErrorIs(t, err, erc8519.ErrInvalidPassword)
 
 		var parsed erc8519.Keystore
@@ -116,8 +116,8 @@ func TestWriteKeystore(t *testing.T) {
 	t.Run("every keystore has its own password", func(t *testing.T) {
 		first, second := keystoreDir(t), keystoreDir(t)
 
-		require.NoError(t, writeKeystore(first, accountSeed, binding, testPath))
-		require.NoError(t, writeKeystore(second, accountSeed, binding, testPath))
+		require.NoError(t, writeKeystore(first, accountSeed, binding, testPath, false))
+		require.NoError(t, writeKeystore(second, accountSeed, binding, testPath, false))
 
 		assert.NotEqual(t, readFile(t, filepath.Join(first, "secrets", pubHex)),
 			readFile(t, filepath.Join(second, "secrets", pubHex)))
@@ -128,12 +128,12 @@ func TestWriteKeystore(t *testing.T) {
 		keystorePath := filepath.Join(out, "keys", pubHex, "voting-keystore.json")
 		secretPath := filepath.Join(out, "secrets", pubHex)
 
-		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath))
+		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath, false))
 
 		keystoreJSON := readFile(t, keystorePath)
 		password := readFile(t, secretPath)
 
-		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath))
+		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath, false))
 
 		assert.Equal(t, keystoreJSON, readFile(t, keystorePath))
 		assert.Equal(t, password, readFile(t, secretPath))
@@ -141,10 +141,10 @@ func TestWriteKeystore(t *testing.T) {
 
 	t.Run("refuses an unverified existing keystore", func(t *testing.T) {
 		out := keystoreDir(t)
-		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath))
+		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath, false))
 		file, _ := keystorePaths(out, pubkey)
 		require.NoError(t, os.WriteFile(file, []byte("{}"), 0o644))
-		require.ErrorContains(t, writeKeystore(out, accountSeed, binding, testPath), "unsupported keystore version")
+		require.ErrorContains(t, writeKeystore(out, accountSeed, binding, testPath, false), "unsupported keystore version")
 		assert.Equal(t, "{}", string(readFile(t, file)))
 	})
 	t.Run("resumes after writing the password", func(t *testing.T) {
@@ -152,14 +152,14 @@ func TestWriteKeystore(t *testing.T) {
 		_, pwFile := keystorePaths(out, pubkey)
 		password := base64.URLEncoding.EncodeToString(make([]byte, 32))
 		require.NoError(t, os.WriteFile(pwFile, []byte(password), 0o600))
-		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath))
+		require.NoError(t, writeKeystore(out, accountSeed, binding, testPath, false))
 		assert.Equal(t, password, string(readFile(t, pwFile)))
 	})
 
 	t.Run("writes no keystore without its password", func(t *testing.T) {
 		out := t.TempDir() // no secrets directory
 
-		err := writeKeystore(out, accountSeed, binding, testPath)
+		err := writeKeystore(out, accountSeed, binding, testPath, false)
 		require.ErrorIs(t, err, os.ErrNotExist)
 		require.ErrorContains(t, err, "secrets")
 
@@ -171,37 +171,41 @@ func TestWriteKeystore(t *testing.T) {
 		out := keystoreDir(t)
 		require.NoError(t, os.WriteFile(filepath.Join(out, "keys"), nil, 0o644))
 
-		require.Error(t, writeKeystore(out, accountSeed, binding, testPath))
+		require.Error(t, writeKeystore(out, accountSeed, binding, testPath, false))
 		assert.NoFileExists(t, filepath.Join(out, "secrets", pubHex))
 	})
 }
 
 // Resume finished key records so the export and registration paths run in CI
-// without generating 2^32 leaves. The repeated VRF nodes are synthetic.
-func TestExportFullRangeKeystores(t *testing.T) {
+// without generating 2^32 leaves. The validator has an independently pruned VRF.
+func TestExportFullXMSSKeystores(t *testing.T) {
 	requireXMSS(t)
 	for _, role := range []erc8517.Role{erc8517.RoleBuilder, erc8517.RoleValidator} {
 		t.Run(role.String(), func(t *testing.T) {
 			cfg := validConfig(t.TempDir())
 			cfg.Role, cfg.Leaves, cfg.VRFSlots = role, pq.FullRange, pq.FullRange
 			cfg.Keystores, cfg.XMSSCache, cfg.AccountMax = true, false, 1
-			pubkeyHex := "a981d7cfc5f9ca875237a6beb0db78ecc00eb892783b39ff49d3bd750b317fb11a4c1b5d14cf2666"
+			if role == erc8517.RoleValidator {
+				cfg.VRFSlots = pq.Range{Last: 7}
+				cfg.AllowDevnetPruning = true
+			}
+			pubkeyHex := "a0269a5e0a6e89aa7d01e5b71fa2d2b1796734a007d57ef201f937965ddd48441e9ab761923d6b4f"
 			if role == erc8517.RoleBuilder {
-				pubkeyHex = "c926d2c206749afa76419c5a9a52358d1aba17822543a38bf1ecc73c0422a3042f0e4cf087c1f198"
+				pubkeyHex = "ab64f6242ab6f940b5aef800a76804a47858437b985486d0f4e0a1d95a0e2042faa5c5693cd3702c"
 			}
 			pubkey := mustPubkey(t, pubkeyHex)
-			base := filepath.Join(cfg.OutDir, FileBase(cfg.Seed, cfg.ChainID, role))
+			base := filepath.Join(cfg.OutDir, FileBase(cfg.Seed, cfg.ChainID, role, 0))
 			require.NoError(t, writeParams(base, cfg.params()))
 			require.NoError(t, os.WriteFile(base+keyFileExt, pubkey[:], 0o644))
 
 			var root vrf.Value
 			if role == erc8517.RoleValidator {
-				for range 16 {
-					root = vrf.HashPair(root, root)
-				}
-				state := make([]byte, rootSize+vrf.CacheSize(pq.FullRange))
-				copy(state, root[:])
-				binary.LittleEndian.PutUint32(state[rootSize+4:], pq.FullRange.Last)
+				seeds, err := erc8517.Derive(cfg.Seed, cfg.ChainID, role, 0, cfg.Generation)
+				require.NoError(t, err)
+				key, err := vrf.ComputeKey(t.Context(), *seeds.VRF, cfg.VRFSlots)
+				require.NoError(t, err)
+				root = key.Root
+				state := append(root[:], key.Cache...)
 				require.NoError(t, os.WriteFile(base+vrfFileExt, state, 0o644))
 			}
 			log, _ := logrustest.NewNullLogger()
@@ -210,7 +214,7 @@ func TestExportFullRangeKeystores(t *testing.T) {
 			_, err = gen.Run(t.Context())
 			require.NoError(t, err)
 			file, pwFile := keystorePaths(cfg.OutDir, pubkey)
-			opened, err := erc8519.Open(readFile(t, file), readFile(t, pwFile), cfg.ChainID, role)
+			opened, err := erc8519.Open(readFile(t, file), readFile(t, pwFile), cfg.ChainID, role, cfg.AllowDevnetPruning)
 			require.NoError(t, err)
 			assert.Equal(t, pubkey, opened.Pubkey)
 			cachePath := filepath.Join(filepath.Dir(file), "voting-keystore.vrfcache")
@@ -220,23 +224,23 @@ func TestExportFullRangeKeystores(t *testing.T) {
 			} else {
 				require.Equal(t, &root, opened.VRFRoot)
 				cache := readFile(t, cachePath)
-				require.Len(t, cache, 2+(1<<16)*vrf.ValueSize)
-				assert.Equal(t, []byte{1, 16}, cache[:2])
-				require.Equal(t, make([]byte, len(cache)-2), cache[2:])
+				require.Len(t, cache, 10+2*vrf.ValueSize)
+				assert.Equal(t, []byte{1, 2, 0, 0, 0, 0, 7, 0, 0, 0}, cache[:10])
+				require.Equal(t, readFile(t, base+vrfFileExt)[rootSize:], cache[2:])
 			}
-			stored, err := OpenStored(cfg.OutDir, cfg.Seed, cfg.ChainID, role)
+			stored, err := OpenStored(cfg.OutDir, cfg.Seed, cfg.ChainID, role, 0)
 			require.NoError(t, err)
 			defer stored.Close()
-			got, err := stored.RegistrationBinding(0, opened.AccountSeed, cfg.ChainID, role)
+			got, err := stored.RegistrationBinding(0, opened.AccountSeed, cfg.ChainID, role, cfg.AllowDevnetPruning)
 			require.NoError(t, err)
 			assert.Equal(t, opened.Binding, got)
-			_, err = stored.RegistrationBinding(0, [32]byte{}, cfg.ChainID, role)
+			_, err = stored.RegistrationBinding(0, [32]byte{}, cfg.ChainID, role, cfg.AllowDevnetPruning)
 			require.ErrorContains(t, err, "seed does not match")
 			if role == erc8517.RoleValidator {
 				wrong := root
 				wrong[0] ^= 1
 				require.NoError(t, os.WriteFile(base+keyFileExt, append(pubkey[:], wrong[:]...), 0o644))
-				_, err = stored.RegistrationBinding(0, opened.AccountSeed, cfg.ChainID, role)
+				_, err = stored.RegistrationBinding(0, opened.AccountSeed, cfg.ChainID, role, cfg.AllowDevnetPruning)
 				require.ErrorContains(t, err, "VRF root does not match")
 				state := readFile(t, base+vrfFileExt)
 				state[rootSize+8] ^= 1
